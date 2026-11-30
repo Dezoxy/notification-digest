@@ -118,18 +118,15 @@ this document
 The application emits an exit code (0 success, 1 a collector or delivery leg
 failed, 2 a config error before any work started) and structured JSON log lines
 to stdout, which the Container Apps environment sends to one Log Analytics
-workspace. Two alert rules are declared in `infra/azure/` and evaluated every
+workspace. One alert rule is declared in `infra/azure/` and evaluated every
 15 minutes: `failures` fires on a `cloud_job event=failure`, on a "cloud
 delivery uncertain" log line or on a platform error such as an image-pull
-failure in the last 30 minutes; `freshness` fires when a job has no success
-inside its expected window (20 hours for `daytime`; 26 for `overnight`,
-`evening`, `daily`, `weekly` and `backup`; 6 for `positions`; 2 for `patreon`
-and `relay`). Both are severity 2 and e-mail the owner through an action group.
+failure in the last 30 minutes. It is severity 2 and e-mails the owner through an
+action group. Nothing alerts on a job that never starts or skips its slot.
 A monthly budget on the runtime resource group also notifies the owner; it
-does not cap spending. Whether either rule has fired for a real failure is not
-recorded, so treat them as declared, not as proven. The homelab Loki and
+does not cap spending. The homelab Loki and
 Grafana no longer receive this service's logs. In practice, in order of what is
 known to work: the digest doesn't arrive or arrives with a visible per-source
-failure banner, and the alerts above should say so. There is no metrics
+failure banner, and the alert above should say so when a run failed. There is no metrics
 pipeline, no tracing, and no dashboard for this service. See **Observability
 Architecture**, later in this document.

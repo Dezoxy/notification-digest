@@ -53,31 +53,27 @@ produces, plus platform errors.
 
 ### Alerts and budget
 
-All three e-mail the owner through one Azure Monitor action group
+Both e-mail the owner through one Azure Monitor action group
 ([`infra/azure/monitoring.tf`](../../../infra/azure/monitoring.tf)). The alert
-rules are evaluated every 15 minutes at severity 2 and are enabled together with
+rule is evaluated every 15 minutes at severity 2 and is enabled together with
 the job schedules.
 
 | Alert | Fires when | Why it exists |
 |---|---|---|
 | `failures` | In the last 30 minutes, any `cloud_job event=failure`, any "cloud delivery uncertain" line, or a platform error such as an image-pull failure or a crashing container | A run that failed, or a delivery whose outcome is unknown and must be reconciled by hand before it is resent |
-| `freshness` | A job has no success inside its expected window: `daytime` 20 hours; `overnight`, `evening`, `daily`, `weekly` and `backup` 26 hours; `positions` 6 hours; `patreon` and `relay` 2 hours | A job that did not run, or kept skipping or failing, produces no failure line at all. This is the alert that notices silence, including a skipped cursor slot, which exits 0 |
 | Monthly budget | Actual spend on the application resource group reaches 80% and 100% of the monthly amount | Early notice of unexpected cost. It does **not** cap spending, and it covers the application resource group only, not the backup or Terraform-backend groups |
 
-The failure rule now declares dimensions for the logical job and failure stage;
-the freshness rule remains aggregate. Application logs identify known collection,
-synthesis and delivery failures, with generic categories for unclassified or
+The failure rule declares dimensions for the logical job and failure stage.
+Application logs identify known collection, synthesis and delivery failures, with generic categories for unclassified or
 older logs. Platform failures use the resource name to identify the job. These
 dimensions were deployed and read back from Azure on 2026-10-10, and the query
 was tested against real and synthetic logs. A notification received by the owner
 with the new dimensions still needs confirmation. Query validation remains skipped
 in Terraform because the log tables do not exist before the first execution.
 
-On 2026-10-09, shortly after activation, the `freshness`
-alert e-mailed the owner because jobs that had not yet had their first
-scheduled run counted as stale. That shows the rule evaluates and its
-notification is delivered; it was not a failed run. On 2026-10-10, `failures`
-also fired after the daytime job failed synthesis. The alert later automatically
+A `freshness` rule (no success inside a job's expected window) ran from 2026-10-09
+and was removed in November 2026 to save its monthly fee: in its last 30 days it fired four times for this service, each about two hours after a `failures`
+alert. On 2026-10-10, `failures` fired after the daytime job failed synthesis. The alert later automatically
 resolved as its rolling condition cleared; that does not prove digest recovery.
 
 ### How a failure actually becomes visible
@@ -93,8 +89,8 @@ In order of what is actually known to happen, most to least reliable:
 3. **The Container Apps job execution history** and its Log Analytics lines,
    checked by hand, show a failed or skipped run and its log lines (including
    `run_summary`/`digest_delivery`) if the owner goes looking.
-4. **An alert e-mail** from `failures` or `freshness`, as above — both notification
-   paths have been observed, including a real synthesis failure.
+4. **An alert e-mail** from `failures`, as above — observed for a real synthesis
+   failure.
 
 Beyond the digest content, the alerts above are the only mechanism that pushes a
 failure notification to the owner.
@@ -108,12 +104,12 @@ failure notification to the owner.
   distributed tracing, but there is also no correlation ID threading a run's log
   lines together beyond timestamp proximity within one execution's logs.
 - **No dashboard.** No Azure workbook or equivalent is defined for this service.
-- **Freshness has no per-job dimensions.** Its aggregate alert still requires
-  inspecting the logs to identify stale jobs. Failure dimensions identify the
-  job and known stage, but generic stages still need log investigation.
+- **Generic failure stages need log investigation.** Failure dimensions identify
+  the job and known stage only.
 - **Skipped slots are quiet.** A cursor-based job that skips a slot because the
-  lease was busy exits 0 and logs a `skipped` line. Only `freshness` notices
-  repeated skips, and only after its window passes.
+  lease was busy exits 0 and logs a `skipped` line; a job that never starts logs
+  nothing. Neither raises an alert. The owner notices a missing digest; nothing
+  notices a missing `backup` run.
 - **Log retention is 30 days and quota-bound.** Nothing older than that is
   queryable, and a day over quota loses logs.
 - **Per-collector failures are not surfaced anywhere except the log lines and

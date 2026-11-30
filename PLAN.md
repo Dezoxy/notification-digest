@@ -231,7 +231,7 @@ notification-digest/
 ├── infra/azure/                   # app-owned resources; separate bootstrapped Azure Blob backend
 │   ├── main.tf                    # runtime jobs/storage, dedicated vault and runner RBAC
 │   ├── backup.tf                  # separate account/RG, private copies and backup-only writer
-│   ├── monitoring.tf              # job/stage failure alert, freshness alert, app-RG budget
+│   ├── monitoring.tf              # job/stage failure alert, app-RG budget
 │   ├── variables.tf               # reviewed nonsecret inputs and validation
 │   ├── outputs.tf                 # deployment and operator resource identifiers
 │   ├── versions.tf                # Terraform/provider pin and remote Azure backend

@@ -134,8 +134,8 @@ to day: the Telegram `StringSession` or the X cookie jar stops working
 Largely out of scope for this document — Azure Key Vault's own availability and
 recovery are Microsoft's responsibility, not this system's. The jobs reference
 the digest Key Vault's secrets through their managed identity; a job that cannot
-resolve them cannot run, which surfaces as failed or missing runs and so as the
-`failures` or `freshness` alert rather than as silent loss. The vault has purge
+resolve them cannot run, which surfaces as failed runs and so as the `failures`
+alert; if no run starts at all, only the missing digest shows it. The vault has purge
 protection and soft delete, but this system has no second copy of the secret
 values: losing one means re-issuing it at the source (a new Telegram session, a
 new token), the same manual re-authentication as scenario 5.

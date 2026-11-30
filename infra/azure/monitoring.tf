@@ -26,29 +26,6 @@ locals {
         "application")
     | summarize Failures = count() by Job, FailureStage
   KQL
-  # Azure log-alert lookback is bounded to two days. Weekly freshness is
-  # evaluated after Sunday evening through Monday evening, while the expected
-  # execution is inside that lookback. Other modes are checked continuously.
-  freshness_query = <<-KQL
-    let LocalNow = datetime_utc_to_local(now(), "Europe/Budapest");
-    let Expected = datatable(Job:string, MaxAge:timespan)
-      ["daytime",20h,"overnight",26h,"evening",26h,"daily",26h,
-       "weekly",26h,"positions",6h,"patreon",2h,"relay",2h,"backup",26h];
-    let Success = ContainerAppConsoleLogs_CL
-      | where TimeGenerated > ago(2d)
-      | where tostring(column_ifexists("ContainerJobName_s", "")) startswith "digest-"
-          or tostring(column_ifexists("ContainerGroupName_s", "")) startswith "digest-"
-      | where Log_s contains "cloud_job event=success" or Log_s contains "cloud_job event=already_completed"
-      | extend Job = extract(@"job=([a-z]+)", 1, Log_s)
-      | summarize LastSuccess = max(TimeGenerated) by Job;
-    Expected
-      | where Job != "weekly"
-          or (dayofweek(LocalNow) == 0d and hourofday(LocalNow) >= 23)
-          or (dayofweek(LocalNow) == 1d and hourofday(LocalNow) < 22)
-      | join kind=leftouter Success on Job
-      | where isnull(LastSuccess) or now() - LastSuccess > MaxAge
-      | summarize StaleJobs = count()
-  KQL
 }
 
 resource "azurerm_monitor_action_group" "owner" {
@@ -65,8 +42,7 @@ resource "azurerm_monitor_action_group" "owner" {
 
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "digest" {
   for_each = {
-    failures  = { query = local.failure_query, column = "Failures", window = "PT30M" }
-    freshness = { query = local.freshness_query, column = "StaleJobs", window = "P2D" }
+    failures = { query = local.failure_query, column = "Failures", window = "PT30M" }
   }
   name                    = "notification-digest-${each.key}"
   resource_group_name     = azurerm_resource_group.digest.name
@@ -78,7 +54,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "digest" {
   enabled                 = var.schedules_enabled
   auto_mitigation_enabled = true
   # Tables are created on first execution. Validate real schema/KQL in pilot
-  # before enabling schedules, failure dimensions and aggregate freshness.
+  # before enabling schedules and failure dimensions.
   skip_query_validation = true
   criteria {
     query                   = each.value.query
