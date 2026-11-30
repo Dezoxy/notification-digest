@@ -2894,6 +2894,14 @@ def cloud_slot_completed(conn: sqlite3.Connection, job: str, slot: str) -> bool:
     ).fetchone() is not None
 
 
+def last_cloud_completion(conn: sqlite3.Connection, job: str) -> datetime | None:
+    """Return when this job last completed any slot (UTC), not which slot it was."""
+    latest = conn.execute(
+        "SELECT MAX(completed_at) FROM cloud_completed_slots WHERE job=?", (job,)
+    ).fetchone()[0]
+    return datetime.fromisoformat(latest) if latest else None
+
+
 def complete_cloud_slot(conn: sqlite3.Connection, job: str, slot: str) -> None:
     """Persist a successful schedule slot using UTC timestamps."""
     conn.execute(
