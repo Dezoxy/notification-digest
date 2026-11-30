@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import signal
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -18,7 +19,13 @@ from zoneinfo import ZoneInfo
 from digest import cloud_context
 from digest.cloud_state import CloudState, LeaseBusyError
 from digest.config import CloudConfig, Config
-from digest.state import cloud_slot_completed, complete_cloud_slot, connect, init_db
+from digest.state import (
+    cloud_slot_completed,
+    complete_cloud_slot,
+    connect,
+    init_db,
+    last_cloud_completion,
+)
 
 logger = logging.getLogger(__name__)
 JOBS = (
@@ -34,6 +41,10 @@ JOBS = (
 )
 CURSOR_JOBS = frozenset({"daytime", "overnight", "evening", "positions", "patreon", "relay"})
 _GRACE = timedelta(minutes=10)
+# The backup is due at 04:15 UTC. `daytime` runs at 06:00 and 12:00 UTC, so a
+# missed backup is reported by the 12:00 run at the latest.
+_BACKUP_CHECK_JOB = "daytime"
+_BACKUP_MAX_AGE = timedelta(hours=26)
 
 
 def scheduled_slot(job: str, now: datetime, *, catch_up_slot: datetime | None = None) -> str | None:
@@ -194,6 +205,19 @@ def _dispatch(job: str, cfg: Config) -> bool:
     return asyncio.run(application._run(cfg, hidden))
 
 
+def _report_stale_backup(conn: sqlite3.Connection, now: datetime) -> None:
+    """Log the failure line the Azure `failures` alert reads; never fail this job.
+
+    A backup that never starts logs nothing itself, so another job must notice.
+    """
+    last = last_cloud_completion(conn, "backup")
+    if last is None or now - last > _BACKUP_MAX_AGE:
+        logger.error(
+            "cloud_job event=failure job=backup failure_stage=backup_stale last_success=%s",
+            last.isoformat() if last else "never",
+        )
+
+
 def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudState) -> bool:
     """Restore one lineage, run the existing mode and durably mark its slot."""
     if job not in JOBS:
@@ -226,6 +250,8 @@ def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudSt
             cloud_context.CloudHooks(watchdog.guard, state.checkpoint, failures.append)
         ):
             cloud_context.checkpoint(conn)
+            if job == _BACKUP_CHECK_JOB:
+                _report_stale_backup(conn, datetime.now(UTC))
             if cloud_slot_completed(conn, job, slot):
                 logger.info("cloud_job event=already_completed job=%s slot=%s", job, slot)
                 return True

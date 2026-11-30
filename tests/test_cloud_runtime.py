@@ -559,3 +559,40 @@ def test_backup_copy_failure_does_not_complete_slot(tmp_path, monkeypatch):
     assert not cloud_slot_completed(db, "backup", "slot")
     db.close()
     state.release.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("job", "age", "alerts"),
+    [
+        ("daytime", timedelta(hours=8), False),
+        ("daytime", timedelta(hours=27), True),
+        ("daytime", None, True),
+        ("relay", timedelta(hours=27), False),
+    ],
+)
+def test_daytime_reports_a_stale_backup_without_failing(
+    job, age, alerts, tmp_path, monkeypatch, caplog
+):
+    db = connect(str(tmp_path / "state.db"))
+    init_db(db)
+    if age is not None:
+        # An old slot completed late by hand counts from its completion time.
+        db.execute(
+            "INSERT INTO cloud_completed_slots VALUES ('backup', ?, ?)",
+            ("2026-01-01T04:15:00+00:00", (datetime.now(UTC) - age).isoformat()),
+        )
+        db.commit()
+    db.close()
+    cloud = CloudConfig(
+        "https://digeststore.blob.core.windows.net", "digest", data_dir=str(tmp_path)
+    )
+    state = Mock(lease_deadline=time.monotonic() + 60)
+    dispatch = Mock(return_value=True)
+    monkeypatch.setattr("digest.cloud_run._dispatch", dispatch)
+    caplog.set_level("INFO")
+    assert run_job(job, cloud, _config(), "2026-07-05T12:00:00+00:00", state) is True
+    dispatch.assert_called_once()
+    line = "cloud_job event=failure job=backup"
+    assert (line in caplog.text) is alerts
+    if alerts:
+        assert "failure_stage=backup_stale" in caplog.text
