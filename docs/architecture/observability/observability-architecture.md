@@ -108,8 +108,8 @@ failure notification to the owner.
   the job and known stage only.
 - **Skipped slots are quiet.** A cursor-based job that skips a slot because the
   lease was busy exits 0 and logs a `skipped` line; a job that never starts logs
-  nothing. Neither raises an alert. The owner notices a missing digest; nothing
-  notices a missing `backup` run.
+  nothing. Neither raises an alert, except that `daytime` reports a `backup` older
+  than 26 hours as a failure. The owner notices a missing digest.
 - **Log retention is 30 days and quota-bound.** Nothing older than that is
   queryable, and a day over quota loses logs.
 - **Per-collector failures are not surfaced anywhere except the log lines and

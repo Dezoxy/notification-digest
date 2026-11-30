@@ -122,7 +122,8 @@ workspace. One alert rule is declared in `infra/azure/` and evaluated every
 15 minutes: `failures` fires on a `cloud_job event=failure`, on a "cloud
 delivery uncertain" log line or on a platform error such as an image-pull
 failure in the last 30 minutes. It is severity 2 and e-mails the owner through an
-action group. Nothing alerts on a job that never starts or skips its slot.
+action group. Nothing alerts on a job that never starts or skips its slot, except that
+`daytime` reports a `backup` older than 26 hours.
 A monthly budget on the runtime resource group also notifies the owner; it
 does not cap spending. The homelab Loki and
 Grafana no longer receive this service's logs. In practice, in order of what is

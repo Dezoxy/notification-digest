@@ -1238,7 +1238,9 @@ entrypoint exceptions report `entrypoint`, and platform system errors report
 `platform`. Unclassified and older application logs use `application`. Resource
 names supply the job when a log has no `job=` field. Each failing job/stage pair
 can produce its own alert. There is no freshness rule (removed in November 2026):
-a job that never starts, or skips its slot, raises no alert. Pilot validation must confirm actual table columns,
+a job that never starts, or skips its slot, raises no alert. The exception is
+`backup`: `daytime` logs `failure_stage=backup_stale` when the last one is over 26
+hours old. Pilot validation must confirm actual table columns,
 system error reasons and notification routing. Alerts stay disabled with
 schedules. The Log Analytics quota can drop logs if exceeded; monitor quota
 and tune before accepting the alerting evidence.
