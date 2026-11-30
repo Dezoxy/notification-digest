@@ -54,8 +54,8 @@ What matters instead, in order:
 | Telegram rate-limits the bot (HTTP 429) | Per-run circuit breaker (`TelegramRunState`, `digest/deliver.py`) | First 429 in a run flips the breaker; every later Telegram send that run is skipped rather than retried, so the failure is contained to one run instead of a burst | The Telegram ping for that run is delayed to the next run's pending-retry pass, not duplicated (post-incident guard, see [2026-08-06 Telegram flood](../../incidents/2026-08-06-telegram-flood.md)) |
 | A pending-digest backlog exists (e.g. after a restored backup, a re-enabled channel, or an extended site outage) | `_TELEGRAM_MAX_AGE` freshness guard (`digest/deliver.py`) | A pending digest older than 24h is never sent to Telegram — marked delivered without actually pinging, rather than blasting stale news | Old TL;DRs are not flooded into the live channel; the site (an archive channel) still backfills them |
 | Two runs would otherwise overlap | The Blob lease on the state manifest, renewed by a watchdog ([deployment-architecture.md](../deployment/deployment-architecture.md)) | A job that finds the lease busy waits up to 10 minutes. The cursor-based jobs then skip that slot and exit 0; `daily`, `weekly` and `backup` fail and need an explicit catch-up run. If a running job cannot prove its lease, the watchdog kills its process group | Contention delays or skips a run rather than corrupting the session or the state. The lease is the only overlap guard, and real contention between two overlapping executions has **not been tested** |
-| A job fails, or its slot is missed | The `failures` and `freshness` alerts, evaluated every 15 minutes, e-mail the owner ([observability-architecture.md](../observability/observability-architecture.md)); otherwise the owner notices the digest stopped arriving | No platform retry. Cursor-based jobs pick the missed input up on the next run; `daily` and `weekly` need an explicit catch-up run | A skipped cursor slot is invisible as a failure (it exits 0), so the freshness alert is what notices repeated skips |
-| The Azure region, or the runtime storage, is lost | Nothing automatic in this repo; the failure alert fires if jobs run and fail, the freshness alert if they stop succeeding | No failover. Recovery is manual, within Azure | See [disaster-recovery.md](disaster-recovery.md) |
+| A job fails, or its slot is missed | A failure: the `failures` alert, evaluated every 15 minutes, e-mails the owner ([observability-architecture.md](../observability/observability-architecture.md)). A missed or skipped slot: no alert; the owner notices the digest stopped arriving | No platform retry. Cursor-based jobs pick the missed input up on the next run; `daily` and `weekly` need an explicit catch-up run | A skipped cursor slot is invisible as a failure (it exits 0); a missed `backup` is reported by the next `daytime` run once it is 26 hours old |
+| The Azure region, or the runtime storage, is lost | Nothing automatic in this repo; the failure alert fires if jobs run and fail; nothing alerts if they stop running | No failover. Recovery is manual, within Azure | See [disaster-recovery.md](disaster-recovery.md) |
 
 ### Degraded operation
 
@@ -66,8 +66,7 @@ and it is the normal, designed behavior described above, not an exception path.
 ### Not measured
 
 - Run success rate (fraction of scheduled runs that exit 0) — no dashboard or
-  report in this repo computes it. The freshness alert only fires when a job has
-  no success inside its window; it does not count runs.
+  report in this repo computes it.
 - End-to-end freshness (time from window close to delivery) — the cron schedule
   is declared in `infra/azure/main.tf`; latency has not been measured
   ([QA-02](../requirements/quality-attributes.md)).

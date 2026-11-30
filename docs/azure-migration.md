@@ -1069,8 +1069,8 @@ Platform retries are disabled. A job waits at most ten minutes for the shared
 lease. Cursor jobs (`daytime`, `overnight`, `evening`, `positions`, `patreon`,
 `relay`) skip with a structured log and successful exit when startup is more
 than ten minutes late or contention exhausts the wait; the next cursor run can
-collect missed input. Investigate repeated skips and verify freshness alerts
-still detect missing successful work. Daily, weekly and backup remain hard
+collect missed input. Investigate repeated skips by hand: no alert detects
+missing successful work (the freshness rule was removed in November 2026). Daily, weekly and backup remain hard
 failures for these conditions and require an explicit catch-up slot.
 
 Lease acquisition, idempotent Blob reads and immutable bundle, index and chunk
@@ -1237,11 +1237,10 @@ jobs also report `summarization`. Watchdog failures report `lease` or `runtime`,
 entrypoint exceptions report `entrypoint`, and platform system errors report
 `platform`. Unclassified and older application logs use `application`. Resource
 names supply the job when a log has no `job=` field. Each failing job/stage pair
-can produce its own alert. Freshness remains aggregate and uses
-20 hours for daytime, 26 hours for daily/overnight/evening/backup, six hours for
-positions, two hours for Patreon/relay; weekly is checked Sunday after 23:00
-Budapest through Monday before 22:00 while its expected result is inside Azure's
-two-day log-alert lookback. Pilot validation must confirm actual table columns,
+can produce its own alert. There is no freshness rule (removed in November 2026):
+a job that never starts, or skips its slot, raises no alert. The exception is
+`backup`: `daytime` logs `failure_stage=backup_stale` when the last one is over 26
+hours old. Pilot validation must confirm actual table columns,
 system error reasons and notification routing. Alerts stay disabled with
 schedules. The Log Analytics quota can drop logs if exceeded; monitor quota
 and tune before accepting the alerting evidence.

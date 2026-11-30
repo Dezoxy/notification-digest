@@ -36,7 +36,7 @@ a single region.
   throwaway run; see [environments](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/deployment/environments.md).
 - **No multi-tenancy, no accounts, no login on the public site.** The site
   publishes; it does not authenticate readers.
-- **No on-call, paging or metrics stack.** Two e-mail alerts, one for a failed
-  run and one for a job that went quiet, are the whole of it. What failure
+- **No on-call, paging or metrics stack.** One e-mail alert, for a failed run,
+  is the whole of it. What failure
   actually looks like is described honestly in
   [observability](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/observability/observability-architecture.md).
