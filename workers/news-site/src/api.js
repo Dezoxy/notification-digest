@@ -47,7 +47,7 @@ function logApi(route, status, extra = {}) {
 }
 
 const pad = (n) => String(n).padStart(2, "0");
-const ymdString = ({ y, m, d }) => `${y}-${pad(m)}-${pad(d)}`;
+export const ymdString = ({ y, m, d }) => `${y}-${pad(m)}-${pad(d)}`;
 
 function parseJson(text, fallback) {
   if (text == null) return fallback;
@@ -60,7 +60,7 @@ function parseJson(text, fallback) {
 }
 
 // created_at as Budapest wall-clock time with its real offset (DST-correct).
-function budapestIso(date) {
+export function budapestIso(date) {
   const offset = budapestOffsetMinutes(date);
   const local = new Date(date.getTime() + offset * 60000).toISOString().slice(0, 19);
   const sign = offset < 0 ? "-" : "+";

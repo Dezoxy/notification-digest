@@ -48,6 +48,13 @@ CREATE TABLE IF NOT EXISTS digests (
     email_sent      INTEGER NOT NULL DEFAULT 0,
     site_published  INTEGER NOT NULL DEFAULT 0,
     telegram_sent   INTEGER NOT NULL DEFAULT 0,
+    -- 1 = this positions/patreon post still has to be PUT to the news-site
+    -- Worker's hidden connector-lane endpoint. DEFAULT 0 is load-bearing: no
+    -- historical, window/daily/weekly, seed or quiet row is ever published,
+    -- with no backfill. Deliberately not site_published (pre-set to 1 on
+    -- those lanes to keep them off the site) -- see digest/deliver.py's
+    -- `publish_connector_pending`.
+    connector_pending INTEGER NOT NULL DEFAULT 0,
     body_md         TEXT NOT NULL,
     body_md_hu      TEXT,
     -- Which run produced this digest. 'window' (the every-6-hours item
@@ -391,7 +398,10 @@ def connect(db_path: str) -> sqlite3.Connection:
 #
 # Version 7 (model provenance): adds `digests.provenance` -- see
 # `_migrate_add_provenance_column` and init_db's `if version < 7:` step.
-_LATEST_SCHEMA_VERSION = 8
+#
+# Version 9 (connector lanes): adds `digests.connector_pending` -- see
+# `_migrate_add_connector_pending_column` and init_db's `if version < 9:` step.
+_LATEST_SCHEMA_VERSION = 9
 
 
 def init_db(conn: sqlite3.Connection) -> None:
@@ -544,6 +554,9 @@ def init_db(conn: sqlite3.Connection) -> None:
                 PRIMARY KEY(job, slot)
             );
         """)
+
+    if version < 9:
+        _migrate_add_connector_pending_column(conn)
 
     conn.execute(f"PRAGMA user_version = {_LATEST_SCHEMA_VERSION}")
     conn.commit()
@@ -704,6 +717,19 @@ def _migrate_add_provenance_column(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(digests)").fetchall()}
     if "provenance" not in columns:
         conn.execute("ALTER TABLE digests ADD COLUMN provenance TEXT")
+        conn.commit()
+
+
+def _migrate_add_connector_pending_column(conn: sqlite3.Connection) -> None:
+    """Add `digests.connector_pending` to databases predating the connector lanes.
+
+    Same idempotent ALTER-TABLE-ADD-COLUMN pattern as
+    `_migrate_add_kind_column`. `DEFAULT 0` means every pre-existing row is
+    "nothing to publish", so no backfill is needed (or wanted).
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(digests)").fetchall()}
+    if "connector_pending" not in columns:
+        conn.execute("ALTER TABLE digests ADD COLUMN connector_pending INTEGER NOT NULL DEFAULT 0")
         conn.commit()
 
 
@@ -2921,6 +2947,30 @@ def mark_digest_site_published(conn: sqlite3.Connection, digest_id: int) -> None
     """Flip a digest's site_published flag to 1 after publish_to_site confirms the PUT."""
     conn.execute("UPDATE digests SET site_published = 1 WHERE id = ?", (digest_id,))
     conn.commit()
+
+
+def mark_digest_connector_pending(conn: sqlite3.Connection, digest_id: int) -> None:
+    """Flag a lane post as still to be PUT to the Worker's connector-lane endpoint."""
+    conn.execute("UPDATE digests SET connector_pending = 1 WHERE id = ?", (digest_id,))
+    conn.commit()
+
+
+def clear_digest_connector_pending(conn: sqlite3.Connection, digest_id: int) -> None:
+    """Clear a digest's connector_pending flag after the lane PUT is confirmed."""
+    conn.execute("UPDATE digests SET connector_pending = 0 WHERE id = ?", (digest_id,))
+    conn.commit()
+
+
+def get_connector_pending_digests(
+    conn: sqlite3.Connection, kind: str
+) -> list[tuple[int, str, str, int]]:
+    """Return `(id, body_md, created_at, item_count)` of `kind` rows still to publish, id ASC."""
+    rows = conn.execute(
+        "SELECT id, body_md, created_at, item_count FROM digests "
+        "WHERE connector_pending = 1 AND kind = ? ORDER BY id ASC",
+        (kind,),
+    ).fetchall()
+    return [(r[0], r[1], r[2], r[3]) for r in rows]
 
 
 def mark_digest_telegram_sent(conn: sqlite3.Connection, digest_id: int) -> None:

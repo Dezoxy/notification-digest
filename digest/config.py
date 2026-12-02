@@ -374,6 +374,13 @@ class Config:
     # endpoint is a misconfiguration, not a runtime failure to degrade
     # into.
     site_ingest_key: str | None = field(default=None, repr=False)
+    # Lanes ("positions", "patreon") whose real posts are ALSO PUT to the Worker's
+    # hidden /ingest/lane/{id} endpoint for the owner's MCP connector. Default
+    # empty = off: turning it on sends the owner's private tracker / paid-post
+    # summaries to Cloudflare D1 and on to the MCP client, a deliberate owner
+    # decision, and merged code auto-deploys before the Worker side may be
+    # migrated. Needs site_publish_url (ConfigError otherwise).
+    connector_lanes: frozenset[str] = frozenset()
     # SECRET (repr=False): embeds a capability token in its own path (e.g.
     # "https://news.toomhorvath.com/t/<token>"), used ONLY to build the
     # reader-facing link in the Telegram TL;DR message
@@ -699,6 +706,16 @@ class Config:
         if site_publish_url is not None and site_ingest_key is None:
             raise ConfigError("SITE_INGEST_KEY is required when SITE_PUBLISH_URL is set")
 
+        connector_lanes = frozenset(
+            part.strip()
+            for part in os.environ.get("CONNECTOR_LANES", "").split(",")
+            if part.strip()
+        )
+        if not connector_lanes <= {"positions", "patreon"}:
+            raise ConfigError("CONNECTOR_LANES entries must each be 'positions' or 'patreon'")
+        if connector_lanes and site_publish_url is None:
+            raise ConfigError("SITE_PUBLISH_URL is required when CONNECTOR_LANES is set")
+
         telegram_notify_bot_token = _optional_secret("TELEGRAM_NOTIFY_BOT_TOKEN")
         telegram_notify_chat_id = _optional_str_or_none("TELEGRAM_NOTIFY_CHAT_ID")
         if telegram_notify_bot_token is not None and telegram_notify_chat_id is None:
@@ -815,6 +832,7 @@ class Config:
             email_enabled=email_enabled,
             site_publish_url=site_publish_url,
             site_ingest_key=site_ingest_key,
+            connector_lanes=connector_lanes,
             site_public_base=site_public_base,
             telegram_notify_bot_token=telegram_notify_bot_token,
             telegram_notify_chat_id=telegram_notify_chat_id,

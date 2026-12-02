@@ -10,12 +10,33 @@ const API = "apitesttoken";
 const SITE = "goldentesttoken";
 
 // Tiny D1 stand-in for the queries the tools issue (health, latest, by-date
-// range, list with LIMIT); throws on anything else.
-function makeDb(rows, { fail = false } = {}) {
+// range, list with LIMIT, lane_posts per lane); throws on anything else.
+// lane_posts queries are served from their own rows array, never from `rows`.
+function makeDb(rows, { fail = false, laneRows = [] } = {}) {
   return {
     prepare(sql) {
-      assert.match(sql, /kind = 'daily'/, `unexpected SQL: ${sql}`);
       let args = [];
+      if (/FROM lane_posts/.test(sql)) {
+        assert.match(sql, /WHERE lane = \? ORDER BY created_at DESC, id DESC LIMIT \?/);
+        const stmt = {
+          bind(...a) {
+            args = a;
+            return stmt;
+          },
+          async all() {
+            if (fail) throw new Error("D1 secret internals");
+            const [lane, limit] = args;
+            const r = laneRows
+              .filter((x) => x.lane === lane)
+              .sort((a, b) =>
+                a.created_at === b.created_at ? b.id - a.id : a.created_at < b.created_at ? 1 : -1,
+              );
+            return { results: r.slice(0, limit) };
+          },
+        };
+        return stmt;
+      }
+      assert.match(sql, /kind = 'daily'/, `unexpected SQL: ${sql}`);
       const run = () => {
         if (fail) throw new Error("D1 secret internals");
         let r = rows.filter((x) => x.kind === "daily");
@@ -71,11 +92,32 @@ const ROWS = [
   mkRow(5, "2026-08-17T18:00:00+00:00"),
 ];
 
+const mkLane = (id, lane, created_at, source_url = null) => ({
+  id,
+  lane,
+  created_at,
+  item_count: id % 5,
+  body_md: `Body ${id}`,
+  source_url,
+});
+
+const LANE_ROWS = [
+  mkLane(40, "positions", "2026-08-24T22:30:00+00:00"), // Budapest 08-25 00:30 +02:00
+  mkLane(41, "positions", "2026-08-20T10:00:00+00:00"),
+  mkLane(42, "patreon", "2026-01-15T23:30:00+00:00", "https://patreon.example/posts/42"), // winter, +01:00
+  mkLane(43, "patreon", "2026-01-16T09:00:00+00:00"),
+  mkLane(44, "patreon", "2026-01-14T09:00:00+00:00", "https://patreon.example/posts/44"),
+  mkLane(45, "patreon", "2026-01-13T09:00:00+00:00"),
+  mkLane(46, "patreon", "2026-01-12T09:00:00+00:00"),
+  mkLane(47, "patreon", "2026-01-11T09:00:00+00:00"),
+  mkLane(48, "patreon", "2026-01-10T09:00:00+00:00"),
+];
+
 const envWith = (rows = ROWS, extra = {}) => ({
   MCP_TOKEN: MCP,
   API_TOKEN: API,
   SITE_TOKEN: SITE,
-  DB: makeDb(rows),
+  DB: makeDb(rows, { laneRows: LANE_ROWS }),
   ...extra,
 });
 
@@ -148,7 +190,7 @@ test("initialize: echoes a supported protocol version, falls back otherwise", as
     assert.equal(body.id, 7);
     assert.equal(body.result.protocolVersion, v);
     assert.deepEqual(body.result.capabilities, { tools: {} });
-    assert.deepEqual(body.result.serverInfo, { name: "news-digest", version: "0.2.0" });
+    assert.deepEqual(body.result.serverInfo, { name: "news-digest", version: "0.3.0" });
     assert.equal(typeof body.result.instructions, "string");
   }
   for (const params of [{ protocolVersion: "1999-01-01" }, {}, undefined]) {
@@ -168,14 +210,14 @@ test("ping returns an empty result", async () => {
   assert.deepEqual(body, { jsonrpc: "2.0", id: "abc", result: {} });
 });
 
-test("tools/list: the four read-only tools", async () => {
+test("tools/list: the five read-only tools", async () => {
   const res = await mcp(rpc("tools/list"));
   assert.equal(res.status, 200);
   assertHeaders(res);
   const { result } = await res.json();
   assert.deepEqual(
     result.tools.map((t) => t.name),
-    ["health", "get_daily_latest", "get_daily_by_date", "list_daily_editions"],
+    ["health", "get_daily_latest", "get_daily_by_date", "list_daily_editions", "list_lane_posts"],
   );
   for (const tool of result.tools) {
     assert.equal(typeof tool.title, "string");
@@ -184,7 +226,25 @@ test("tools/list: the four read-only tools", async () => {
     assert.equal(tool.inputSchema.additionalProperties, false);
     assert.deepEqual(tool.annotations, { readOnlyHint: true, openWorldHint: false });
   }
-  const [health, latest, byDate, list] = result.tools;
+  const [health, latest, byDate, list, lanes] = result.tools;
+  assert.deepEqual(lanes.inputSchema, {
+    type: "object",
+    properties: {
+      lane: { type: "string", enum: ["positions", "patreon"], description: "Which lane to read" },
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: 20,
+        default: 5,
+        description: "How many of the newest posts to return",
+      },
+    },
+    required: ["lane"],
+    additionalProperties: false,
+  });
+  assert.match(lanes.description, /tracked-project tracker/);
+  assert.match(lanes.description, /Hungarian/);
+  assert.match(lanes.description, /third-party-derived/);
   assert.deepEqual(health.inputSchema.properties, {});
   assert.deepEqual(latest.inputSchema.properties, {});
   assert.match(latest.description, /previous day/);
@@ -381,6 +441,108 @@ test("list_daily_editions: bad limit is an invalid_limit tool error", async () =
   }
 });
 
+test("list_lane_posts: newest first, default limit 5, limit honoured", async () => {
+  let result = await callTool("list_lane_posts", { lane: "positions" });
+  assert.equal(result.isError, false);
+  assert.deepEqual(
+    result.structuredContent.posts.map((p) => p.post_id),
+    [40, 41],
+  );
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+
+  result = await callTool("list_lane_posts", { lane: "patreon" });
+  assert.equal(result.structuredContent.count, 5); // default limit
+  assert.deepEqual(
+    result.structuredContent.posts.map((p) => p.post_id),
+    [43, 42, 44, 45, 46],
+  );
+
+  for (const limit of [2, "2"]) {
+    result = await callTool("list_lane_posts", { lane: "patreon", limit });
+    assert.deepEqual(
+      result.structuredContent.posts.map((p) => p.post_id),
+      [43, 42],
+    );
+  }
+  result = await callTool("list_lane_posts", { lane: "patreon", limit: 20 });
+  assert.equal(result.structuredContent.count, 7);
+});
+
+test("list_lane_posts: post shape, Budapest dates, source_url only when set", async () => {
+  const { structuredContent: out } = await callTool("list_lane_posts", {
+    lane: "positions",
+    limit: 1,
+  });
+  assert.equal(out.schema_version, "1.0");
+  assert.equal(out.lane, "positions");
+  assert.equal(out.timezone, "Europe/Budapest");
+  assert.deepEqual(out.posts, [
+    {
+      post_id: 40,
+      lane: "positions",
+      date: "2026-08-25", // 22:30Z is already the next Budapest day in summer
+      published_at: "2026-08-25T00:30:00+02:00",
+      published_at_utc: "2026-08-24T22:30:00Z",
+      item_count: 0,
+      content: { format: "markdown", body: "Body 40" },
+    },
+  ]);
+  assert.ok(!("source_url" in out.posts[0]));
+
+  const { structuredContent: pat } = await callTool("list_lane_posts", {
+    lane: "patreon",
+    limit: 2,
+  });
+  const withUrl = pat.posts.find((p) => p.post_id === 42);
+  assert.equal(withUrl.source_url, "https://patreon.example/posts/42");
+  assert.equal(withUrl.date, "2026-01-16");
+  assert.equal(withUrl.published_at, "2026-01-16T00:30:00+01:00");
+  assert.equal(withUrl.published_at_utc, "2026-01-15T23:30:00Z");
+  assert.ok(!("source_url" in pat.posts.find((p) => p.post_id === 43)));
+});
+
+test("list_lane_posts: an empty lane is count 0, not an error", async () => {
+  const env = { ...envWith(), DB: makeDb(ROWS, { laneRows: [] }) };
+  const result = await callTool("list_lane_posts", { lane: "patreon" }, env);
+  assert.equal(result.isError, false);
+  assert.deepEqual(result.structuredContent, {
+    schema_version: "1.0",
+    lane: "patreon",
+    timezone: "Europe/Budapest",
+    count: 0,
+    posts: [],
+  });
+});
+
+test("list_lane_posts: invalid or missing lane is invalid_lane", async () => {
+  const message = "lane must be one of: positions, patreon.";
+  for (const args of [
+    { lane: "daily" },
+    { lane: "" },
+    { lane: 1 },
+    { lane: null },
+    { limit: 3 },
+    {},
+    undefined,
+  ]) {
+    const result = await callTool("list_lane_posts", args);
+    assert.equal(result.isError, true, JSON.stringify(args));
+    assert.deepEqual(result.structuredContent, { error: "invalid_lane", message });
+    assert.equal(result.content[0].text, message);
+  }
+});
+
+test("list_lane_posts: bad limit is an invalid_limit tool error (max 20)", async () => {
+  for (const limit of [0, 21, "abc", 2.5, "0", "21", "", -1, null, true, [3]]) {
+    const result = await callTool("list_lane_posts", { lane: "positions", limit });
+    assert.equal(result.isError, true, JSON.stringify(limit));
+    assert.deepEqual(result.structuredContent, {
+      error: "invalid_limit",
+      message: "limit must be an integer from 1 to 20.",
+    });
+  }
+});
+
 test("tools/call: unknown tool -32602, unknown method -32601", async () => {
   let body = await (await mcp(rpc("tools/call", { name: "nope" }, 3))).json();
   assert.deepEqual(body, {
@@ -409,6 +571,7 @@ test("D1 failure: -32603 over HTTP 200, no internals leaked", async () => {
       { name: "get_daily_latest" },
       { name: "get_daily_by_date", arguments: { date: "2026-08-20" } },
       { name: "list_daily_editions" },
+      { name: "list_lane_posts", arguments: { lane: "positions" } },
     ];
     for (const params of calls) {
       const res = await mcp(rpc("tools/call", params), { env });
@@ -421,7 +584,7 @@ test("D1 failure: -32603 over HTTP 200, no internals leaked", async () => {
   } finally {
     console.error = origErr;
   }
-  assert.equal(errors.length, 4);
+  assert.equal(errors.length, 5);
   assert.ok(!errors[0].includes(MCP));
 });
 

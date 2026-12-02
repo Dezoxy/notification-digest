@@ -127,8 +127,9 @@ collector line).
 | 10 | [Route blocked collectors through egress proxies on Cloudflare Workers](decisions/0010-route-blocked-collectors-through-egress-proxies.md) | Accepted for Polymarket; Reddit part superseded by ADR 11, then ADR 12 (Worker path failed 2026-10-22) |
 | 11 | [Move Reddit to a homelab proxy behind Cloudflare Access](decisions/0011-move-reddit-to-a-homelab-proxy.md) | Superseded by ADR 12 (accepted 2026-10-22; built, then its premise was disproved on 2026-10-23) |
 | 12 | [Retire Reddit collection](decisions/0012-retire-reddit-collection.md) | Accepted 2026-10-23; code removal and operator teardown follow |
-| 13 | [Serve the digest to ChatGPT through an MCP connector](decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md) | Accepted 2026-11-22; connector live, scheduled-task use unverified |
+| 13 | [Serve the digest to ChatGPT through an MCP connector](decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md) | Accepted 2026-11-22; connector live, scheduled-task use unverified; amended by ADR 15 |
 | 14 | [Checkpoint changed chunks instead of full bundles](decisions/0014-checkpoint-changed-chunks-instead-of-full-bundles.md) | Accepted 2026-11-26; released with the default (`bundle`), switching to `objects` is a separate infra change |
+| 15 | [Serve the positions and patreon lanes through the MCP connector](decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md) | Accepted 2026-12-02; implemented in the branch, not live until the Worker migration, deploy and `CONNECTOR_LANES` |
 
 New ADRs use [the template](templates/adr.md) and keep the `NNNN-short-title.md`
 numbering without gaps.

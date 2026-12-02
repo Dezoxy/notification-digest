@@ -58,7 +58,10 @@ end to end — collected, summarized and delivered into its own topic, and
 structurally excluded from the window sweep so nothing is ever covered
 twice. `positions` additionally stays SILENT when the window held only
 chatter (see `prompts/positions.md`), which is what lets it run every 4
-hours without becoming noise.
+hours without becoming noise. Neither reaches the HTML site or email. With
+`CONNECTOR_LANES` set (default off), each real post is additionally PUT to the
+news-site Worker's `lane_posts` table, which only ChatGPT's MCP
+`list_lane_posts` tool reads (ADR 15); Telegram delivery does not depend on it.
 
 `relay` is not a lane at all: it forwards every new post from the configured
 public channels into its topic with Telegram's native forward (media,
@@ -195,6 +198,7 @@ no fallback can provide.
 | `SMTP_PASSWORD` | iCloud app-specific password. **(secret)** |
 | `DIGEST_FROM` / `DIGEST_TO` / `DIGEST_FROM_NAME` | Envelope fields (`Digest`). |
 | `SITE_PUBLISH_URL` / `SITE_INGEST_KEY` | News-site ingest endpoint and its key. **(secret)** |
+| `CONNECTOR_LANES` | Comma list of `positions` and `patreon`: also PUT each real post to the Worker for ChatGPT's MCP connector. Empty (default) is off; non-empty requires `SITE_PUBLISH_URL`. Non-secret. |
 | `SITE_PUBLIC_BASE` | Public base URL used to build reader-facing links. |
 | `ARC_KEYS_SITE_ENABLED` | Send story-arc keys with the site payload (`true`). |
 | `TELEGRAM_NOTIFY_BOT_TOKEN` | Bot token for the TL;DR ping. **(secret)** |

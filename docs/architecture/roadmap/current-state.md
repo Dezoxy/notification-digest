@@ -35,8 +35,8 @@ every mode shares one Telegram user session
 | window (`daytime`, `overnight`, `evening`) | ~6-hourly, split across three jobs (06 and 12 UTC plain; 00 UTC `hide:telegram`; 18 UTC `hide:telegram,site`) | Telegram TL;DR + news site |
 | daily (`daily`) | Once/day, 20:30 Budapest | Telegram daily topic + news site |
 | weekly (`weekly`) | Sunday, 21:45 Budapest | Telegram weekly topic + news site |
-| patreon (`patreon`) | Hourly | Its own Telegram topic only — never the site |
-| positions (`positions`) | Every 4 hours | Its own Telegram topic only, silent when nothing material happened (NO-SIGNAL contract) |
+| patreon (`patreon`) | Hourly | Its own Telegram topic only — never the site. With `CONNECTOR_LANES` set, also readable through the MCP connector ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)); not enabled in production |
+| positions (`positions`) | Every 4 hours | Its own Telegram topic only, silent when nothing material happened (NO-SIGNAL contract). With `CONNECTOR_LANES` set, also readable through the MCP connector ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)); not enabled in production |
 | relay (`relay`) | Hourly | Its own Telegram topic, a verbatim forward, no model call |
 | backup (`backup`) | Daily, 04:15 UTC | Not a digest: copies a recovery bundle to the backup account |
 

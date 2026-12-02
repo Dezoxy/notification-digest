@@ -168,3 +168,21 @@ CREATE TABLE IF NOT EXISTS push_sent (
   digest_id INTEGER PRIMARY KEY,
   sent_at   TEXT NOT NULL
 );
+
+-- lane_posts: the runner's `positions` (tracked-project tracker) and
+-- `patreon` (one summary per paid post) lanes. A SEPARATE table on purpose:
+-- every site, search, arc, push and /api/v1 query reads `digests` only, so
+-- these private lanes cannot appear on the HTML site by construction; only
+-- the MCP tool list_lane_posts (src/lanes.js) selects from here. Written by
+-- PUT /ingest/lane/:id (idempotent upsert). `id` is the runner's digest id
+-- (shared id space with digests.id, never reused). No FTS and no body_html
+-- on purpose: nothing renders or searches these rows.
+CREATE TABLE IF NOT EXISTS lane_posts (
+  id         INTEGER PRIMARY KEY,   -- the runner's digest id (shared id space with digests.id, never reused)
+  lane       TEXT NOT NULL,         -- 'positions' | 'patreon'
+  created_at TEXT NOT NULL,         -- UTC ISO-8601 text, same convention as digests.created_at
+  item_count INTEGER NOT NULL,
+  body_md    TEXT NOT NULL,
+  source_url TEXT                   -- optional link to the original post (patreon); NULL otherwise
+);
+CREATE INDEX IF NOT EXISTS idx_lane_posts_lane_created ON lane_posts(lane, created_at DESC);

@@ -31,7 +31,13 @@ from digest.collectors.polymarket import PolymarketCollectResult
 from digest.config import Config, ConfigError
 from digest.context import generate_arc_context
 from digest.daily import summarize_daily
-from digest.deliver import TelegramRunState, deliver_channels, deliver_pending, digest_meta
+from digest.deliver import (
+    TelegramRunState,
+    deliver_channels,
+    deliver_pending,
+    digest_meta,
+    publish_connector_pending,
+)
 from digest.emailer import archive
 from digest.patreon import summarize_post
 from digest.positions import (
@@ -67,6 +73,7 @@ from digest.state import (
     get_window_digests_since,
     init_db,
     known_source_ids,
+    mark_digest_connector_pending,
     mark_digest_sent,
     mark_digest_site_published,
     mark_digest_telegram_sent,
@@ -1707,34 +1714,41 @@ def run_patreon(cfg: Config) -> bool:
     conn = connect(cfg.state_db_path)
     try:
         init_db(conn)
-        result = patreon_collector.collect(
-            cfg.patreon_campaign_id,
-            cfg.patreon_session_cookie,
-            lambda ids: known_source_ids(conn, "patreon", ids),
-        )
-        if result.failed:
-            return False
-
-        seeded = getattr(result, "seeded", [])
-        if seeded:
-            _absorb_seeded(conn, seeded)
-
-        if not result.items:
-            logger.info("patreon: no new posts")
-            return True
-
-        commit_new_items(conn, list(result.items), {})
-
-        telegram_state = TelegramRunState()
-        ok = True
-        # Oldest first, so a burst of posts arrives in the topic in the
-        # order they were written rather than newest-first.
-        for item in reversed(result.items):
-            if not _deliver_one_post(conn, cfg, item, telegram_state):
-                ok = False
-        return ok
+        ok = _patreon_cycle(conn, cfg)
+        # Every run, quiet or not: this is also the retry of an earlier failed PUT.
+        return publish_connector_pending(conn, cfg, "patreon") and ok
     finally:
         conn.close()
+
+
+def _patreon_cycle(conn: sqlite3.Connection, cfg: Config) -> bool:
+    """Collect, summarize and deliver this run's Patreon posts (see `run_patreon`)."""
+    result = patreon_collector.collect(
+        cfg.patreon_campaign_id,
+        cfg.patreon_session_cookie,
+        lambda ids: known_source_ids(conn, "patreon", ids),
+    )
+    if result.failed:
+        return False
+
+    seeded = getattr(result, "seeded", [])
+    if seeded:
+        _absorb_seeded(conn, seeded)
+
+    if not result.items:
+        logger.info("patreon: no new posts")
+        return True
+
+    commit_new_items(conn, list(result.items), {})
+
+    telegram_state = TelegramRunState()
+    ok = True
+    # Oldest first, so a burst of posts arrives in the topic in the
+    # order they were written rather than newest-first.
+    for item in reversed(result.items):
+        if not _deliver_one_post(conn, cfg, item, telegram_state):
+            ok = False
+    return ok
 
 
 def _absorb_seeded(conn, seeded: list) -> None:
@@ -1808,6 +1822,10 @@ def _deliver_one_post(conn, cfg: Config, item, telegram_state) -> bool:
     # the suppression survives a later config change.
     mark_digest_sent(conn, digest_id)
     mark_digest_site_published(conn, digest_id)
+    # Opt-in connector copy: flagged here, PUT by `publish_connector_pending`
+    # once the run is done with delivery. Never set on the seed or quiet rows.
+    if "patreon" in cfg.connector_lanes:
+        mark_digest_connector_pending(conn, digest_id)
 
     return deliver_channels(
         conn,
@@ -2000,75 +2018,84 @@ def run_positions(cfg: Config) -> bool:
     conn = connect(cfg.state_db_path)
     try:
         init_db(conn)
-        collected_ok = asyncio.run(_collect_positions_chats(cfg, conn))
-
-        tg_prefixes = positions_tg_prefixes(cfg.positions_tg_channels)
-        x_handles = tuple(positions_x_handles(cfg.positions_x_accounts))
-        keywords = positions_keyword_terms(cfg.positions_keywords)
-        items = get_unsummarized_positions_items(conn, tg_prefixes, x_handles, keywords)
-        if not items:
-            logger.info("positions: no new items")
-            return collected_ok
-
-        now = datetime.now(UTC)
-        recent_coverage = format_recent_coverage(
-            get_recent_positions_digests(
-                conn, (now - timedelta(hours=_POSITIONS_COVERAGE_HOURS)).isoformat()
-            ),
-            now,
-        )
-
-        try:
-            body_md = summarize_positions(
-                select_positions_items(items),
-                recent_coverage,
-                cfg.anthropic_model,
-                cfg.claude_timeout_seconds,
-                fallbacks=_fallback_legs(cfg, light=False),
-                fallback_budget_seconds=cfg.fallback_timeout_seconds,
-            )
-        except SummarizeError as exc:
-            logger.error("positions: summarization failed: %s", exc)
-            cloud_context.report_failure("summarization")
-            return False
-
-        if body_md is None:
-            _absorb_quiet_window(conn, items)
-            return collected_ok
-
-        # Stamps EVERY claimed item, not just the ones `select_positions_items`
-        # let into the prompt. An overflow drops the OLDEST items from the
-        # prompt; leaving those unstamped would make them the oldest again
-        # next run, dropped again, forever -- a permanent backlog that also
-        # keeps the stale-backlog WARNING lit. They were considered this
-        # window, so they are handled this window.
-        digest_id = create_digest(conn, body_md, items, kind="positions")
-        created_at = digest_meta(conn, digest_id)[1]
-
-        # Resolve the suppressed channels' flags unconditionally, before
-        # delivery -- see `_deliver_one_post`'s identical block for the full
-        # rationale: `hidden` alone only marks a channel that is ENABLED, so
-        # a host with email disabled today would leave these rows pending
-        # forever and mail out the owner's whole portfolio history the day
-        # EMAIL_ENABLED flips to true.
-        mark_digest_sent(conn, digest_id)
-        mark_digest_site_published(conn, digest_id)
-
-        delivered = deliver_channels(
-            conn,
-            cfg,
-            digest_id,
-            body_md,
-            len(items),
-            created_at,
-            {"email": True, "site": True, "telegram": False},
-            TelegramRunState(),
-            kind="positions",
-            hidden=_POSITIONS_HIDDEN_CHANNELS,
-        )
-        return delivered and collected_ok
+        ok = _positions_cycle(conn, cfg)
+        # Every run, quiet or not: this is also the retry of an earlier failed PUT.
+        return publish_connector_pending(conn, cfg, "positions") and ok
     finally:
         conn.close()
+
+
+def _positions_cycle(conn: sqlite3.Connection, cfg: Config) -> bool:
+    """Collect, summarize and deliver one positions update (see `run_positions`)."""
+    collected_ok = asyncio.run(_collect_positions_chats(cfg, conn))
+
+    tg_prefixes = positions_tg_prefixes(cfg.positions_tg_channels)
+    x_handles = tuple(positions_x_handles(cfg.positions_x_accounts))
+    keywords = positions_keyword_terms(cfg.positions_keywords)
+    items = get_unsummarized_positions_items(conn, tg_prefixes, x_handles, keywords)
+    if not items:
+        logger.info("positions: no new items")
+        return collected_ok
+
+    now = datetime.now(UTC)
+    recent_coverage = format_recent_coverage(
+        get_recent_positions_digests(
+            conn, (now - timedelta(hours=_POSITIONS_COVERAGE_HOURS)).isoformat()
+        ),
+        now,
+    )
+
+    try:
+        body_md = summarize_positions(
+            select_positions_items(items),
+            recent_coverage,
+            cfg.anthropic_model,
+            cfg.claude_timeout_seconds,
+            fallbacks=_fallback_legs(cfg, light=False),
+            fallback_budget_seconds=cfg.fallback_timeout_seconds,
+        )
+    except SummarizeError as exc:
+        logger.error("positions: summarization failed: %s", exc)
+        cloud_context.report_failure("summarization")
+        return False
+
+    if body_md is None:
+        _absorb_quiet_window(conn, items)
+        return collected_ok
+
+    # Stamps EVERY claimed item, not just the ones `select_positions_items`
+    # let into the prompt. An overflow drops the OLDEST items from the
+    # prompt; leaving those unstamped would make them the oldest again
+    # next run, dropped again, forever -- a permanent backlog that also
+    # keeps the stale-backlog WARNING lit. They were considered this
+    # window, so they are handled this window.
+    digest_id = create_digest(conn, body_md, items, kind="positions")
+    created_at = digest_meta(conn, digest_id)[1]
+
+    # Resolve the suppressed channels' flags unconditionally, before
+    # delivery -- see `_deliver_one_post`'s identical block for the full
+    # rationale: `hidden` alone only marks a channel that is ENABLED, so
+    # a host with email disabled today would leave these rows pending
+    # forever and mail out the owner's whole portfolio history the day
+    # EMAIL_ENABLED flips to true.
+    mark_digest_sent(conn, digest_id)
+    mark_digest_site_published(conn, digest_id)
+    if "positions" in cfg.connector_lanes:
+        mark_digest_connector_pending(conn, digest_id)
+
+    delivered = deliver_channels(
+        conn,
+        cfg,
+        digest_id,
+        body_md,
+        len(items),
+        created_at,
+        {"email": True, "site": True, "telegram": False},
+        TelegramRunState(),
+        kind="positions",
+        hidden=_POSITIONS_HIDDEN_CHANNELS,
+    )
+    return delivered and collected_ok
 
 
 def _ping_relay_batch(cfg: Config, channel: str, count: int, thread_id: int) -> None:
