@@ -24,7 +24,7 @@ The system sits between accounts the owner already holds and the two places the
 owner actually reads, Telegram and the news site. ChatGPT reads the site too,
 on the owner's request, through a read-only connector
 ([ADR 13](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md)),
-and, once the owner opts in, the `positions` and `patreon` lanes as well
+and, since 2026-12-02, the `positions` and `patreon` lanes as well
 ([ADR 15](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)).
 Collection is always outbound: nothing the system runs accepts an inbound
 connection from a source.

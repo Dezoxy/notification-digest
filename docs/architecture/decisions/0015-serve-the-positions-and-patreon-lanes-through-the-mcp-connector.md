@@ -10,11 +10,20 @@ Amends [13. Serve the digest to ChatGPT through an MCP connector](0013-serve-the
 the connector, its token and its read-only shape are unchanged, but it now also
 serves two lanes ADR 13 left out, through a fifth tool.
 
-Decided on 2026-12-02 and implemented in the branch that records it. It is not
-live: it takes effect only after the owner applies the D1 migration
-(`workers/news-site/migrations/0011-lane-posts.sql`), deploys the Worker and
-sets `CONNECTOR_LANES` in the Azure job settings. Nothing has been observed in
-production.
+Decided on 2026-12-02 and live the same day. On 2026-12-02 the owner applied
+the D1 migration (`workers/news-site/migrations/0011-lane-posts.sql`) to the
+production database and deployed the Worker.
+[PR #345](https://github.com/Dezoxy/notification-digest/pull/345) merged and
+shipped in release `v2026.12.5`. `CONNECTOR_LANES=positions,patreon`
+was set in the Azure job settings and applied together with the image
+`2026.12.5` through the manual plan/apply (0 added, 9 changed, 0 destroyed); a
+plan run afterwards reported no changes.
+
+Observed: at 21:25 UTC one `positions` post (a 17-item update) reached the
+Worker's `lane_posts` table, which also shows that the runner's state database
+had migrated to schema version 9. Not yet observed: a `patreon` post in
+`lane_posts` (none had been published since the lanes were enabled) and any
+`list_lane_posts` call from ChatGPT.
 
 ## Context
 
@@ -121,8 +130,9 @@ Negative / accepted trade-offs:
 - **A second place to keep in step.** The runner's payload and the Worker's
   `lane_posts` schema are a contract between two deployables, as the existing
   ingest contract already is.
-- **Not live yet.** Until the owner applies the migration, deploys the Worker
-  and sets `CONNECTOR_LANES`, the lanes stay Telegram-only.
+- **Two steps are unverified.** No `patreon` post has reached `lane_posts` yet,
+  and ChatGPT has not been seen calling `list_lane_posts`. Until both happen the
+  path is proven only up to the `positions` write.
 
 ## Risks
 

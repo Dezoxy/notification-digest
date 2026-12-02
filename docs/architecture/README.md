@@ -111,6 +111,12 @@ checked 2026-10-23), and at 13 with ChatGPT (re-rendered and checked
 2026-11-22: ChatGPT sits on the owner's side of the system and crosses no
 collector line).
 
+On 2026-12-02 (ADR 15) the description of ChatGPT and of its arrow to the News
+Site changed to say that it also reads the `positions` and `patreon` lanes. No
+element or relationship was added or moved. Those strings appear in the views
+that draw ChatGPT, and none of them was re-rendered after the text changed, so
+their label fit is unchecked and no register row is upgraded.
+
 ## Decisions
 
 | ADR | Decision | Status |
@@ -129,7 +135,7 @@ collector line).
 | 12 | [Retire Reddit collection](decisions/0012-retire-reddit-collection.md) | Accepted 2026-10-23; code removal and operator teardown follow |
 | 13 | [Serve the digest to ChatGPT through an MCP connector](decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md) | Accepted 2026-11-22; connector live, scheduled-task use unverified; amended by ADR 15 |
 | 14 | [Checkpoint changed chunks instead of full bundles](decisions/0014-checkpoint-changed-chunks-instead-of-full-bundles.md) | Accepted 2026-11-26; released with the default (`bundle`), switching to `objects` is a separate infra change |
-| 15 | [Serve the positions and patreon lanes through the MCP connector](decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md) | Accepted 2026-12-02; implemented in the branch, not live until the Worker migration, deploy and `CONNECTOR_LANES` |
+| 15 | [Serve the positions and patreon lanes through the MCP connector](decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md) | Accepted 2026-12-02; live, positions lane observed, patreon lane and ChatGPT read not yet observed |
 
 New ADRs use [the template](templates/adr.md) and keep the `NNNN-short-title.md`
 numbering without gaps.

@@ -52,7 +52,7 @@ digest data — see "Delivery tooling" below.
 | 2 | Digest Runner ↔ State Database | Within the subscription, between the job and the runtime storage account | Collected items, cursors, digests, delivery flags, the live X cookie jar, as immutable state generations (a bundle, or a snapshot of content-addressed chunks) restored to the job's local disk and checkpointed back | The runner's user-assigned managed identity holds Blob Data Contributor on the runtime container only; shared-key access is disabled, so no key opens the account. An exclusive Blob lease on the manifest admits one run at a time, and a run that cannot prove it still holds the lease is killed. `state.db` itself is opened on the job's local disk, never over a network share |
 | 3 | Digest Runner → internet (summarization/delivery) | Outbound only, from the job | The window's collected text, sent to `claude -p` (and, on failure, to the Claude API through a federated, short-lived token that the managed identity obtains by trading its own token with Entra, with no stored key); the rendered digest, sent to the News Site, Telegram, and (if enabled) SMTP | TLS on every leg; `SITE_INGEST_KEY` / `TELEGRAM_NOTIFY_BOT_TOKEN` / SMTP credentials authenticate the Runner to each destination |
 | 4 | Digest Runner → News Site | Outbound only, from the job | One digest per `PUT /ingest/:id` call: `tldr`, `body_html`/`body_md` (pre-sanitized), counts, optional Hungarian fields, topics, deltas, provenance, arc-context primers. When `CONNECTOR_LANES` is set, also one `positions` or `patreon` post per `PUT /ingest/lane/<digest_id>` call, stored in a separate table ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)) | `x-ingest-key` header, hash-then-`timingSafeEqual` compare, fails closed if unset. The News Site has no corresponding path back into the subscription or `state.db` |
-| 5 | Public internet ↔ News Site | Inbound to Cloudflare, outbound response | Three surfaces, each behind its own path token: reader HTTP requests and rendered HTML pages (`/t/<SITE_TOKEN>/…`); a read-only JSON API for daily editions (`/api/v1/<API_TOKEN>/…`), currently without a consumer; and a read-only MCP endpoint (`POST /mcp/<MCP_TOKEN>`), which the owner's ChatGPT reaches on the workers.dev hostname so the zone's bot challenges and path-logging firewall events do not apply ([ADR 13](../decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md)). Daily-edition content therefore also reaches OpenAI, on request, and so do the `positions` and `patreon` lane posts once enabled, through a fifth tool, `list_lane_posts` ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)) | A capability token in the URL path on each surface; a wrong token 404s indistinguishably from any other unknown path, for every method. `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow` on every HTML response (`workers/news-site/README.md`, "Trust model", "JSON API" and "MCP endpoint"). The MCP tools only read; logs carry method and status, never the token |
+| 5 | Public internet ↔ News Site | Inbound to Cloudflare, outbound response | Three surfaces, each behind its own path token: reader HTTP requests and rendered HTML pages (`/t/<SITE_TOKEN>/…`); a read-only JSON API for daily editions (`/api/v1/<API_TOKEN>/…`), currently without a consumer; and a read-only MCP endpoint (`POST /mcp/<MCP_TOKEN>`), which the owner's ChatGPT reaches on the workers.dev hostname so the zone's bot challenges and path-logging firewall events do not apply ([ADR 13](../decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md)). Daily-edition content therefore also reaches OpenAI, on request, and, since 2026-12-02, so do the `positions` and `patreon` lane posts, through a fifth tool, `list_lane_posts` ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)) | A capability token in the URL path on each surface; a wrong token 404s indistinguishably from any other unknown path, for every method. `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow` on every HTML response (`workers/news-site/README.md`, "Trust model", "JSON API" and "MCP endpoint"). The MCP tools only read; logs carry method and status, never the token |
 | 6 | News Site ↔ Site Database (D1) | Local to Cloudflare's platform | Digest rows, arc-context primers, push subscriptions, lane posts (read only by the MCP `list_lane_posts` tool) | Cloudflare D1 binding; no external access path. D1 is a disposable rendering copy — `state.db` in Azure Blob Storage is the system of record ([`../data/data-architecture.md`](../data/data-architecture.md)) |
 
 ### What never crosses a boundary
@@ -83,7 +83,7 @@ digest data — see "Delivery tooling" below.
   so it holds `MCP_TOKEN`, and the digest text it fetches is untrusted
   content in ChatGPT's context ([RISK-015](../risks/architecture-risks.md)).
   Since [ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md) the same token also opens the private positions tracker and
-  the paid-post summaries, once `CONNECTOR_LANES` enables them.
+  the paid-post summaries; `CONNECTOR_LANES` has enabled them since 2026-12-02.
   Rotation is the only cut-off. `API_TOKEN` also appeared once in a Cloudflare
   firewall-log request path on the custom domain; its rotation is pending.
 - **The Polymarket proxy is internet-reachable.** The Worker answers on
@@ -107,10 +107,12 @@ digest data — see "Delivery tooling" below.
   [`../model/people-systems.dsl`](../model/people-systems.dsl) for those
   relationships; they are modelled separately from a digest run on purpose.
 - **The deploy path runs in public.** The repository and its workflow logs are
-  readable by anyone. Plan logs mask the job settings' values, and secrets are
-  Key Vault references, never Terraform inputs. The short-lived plan artifact
-  is the exception: it holds the nonsecret settings in clear until the plan
-  is applied, at most a day ([RISK-012](../risks/architecture-risks.md)).
+  readable by anyone. Plan logs mask the job settings' values, the Terraform
+  inputs reach the plan job as masked environment secrets (since 2026-12-02),
+  not variables, and secrets are Key Vault references, never Terraform
+  inputs. The short-lived plan artifact is the exception: it holds the
+  nonsecret settings in clear until the plan is applied, at most a day
+  ([RISK-012](../risks/architecture-risks.md)).
 
 ### Rules
 

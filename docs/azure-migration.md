@@ -298,6 +298,22 @@ against `.github/workflows/` and `infra/azure/`:
   gh api -X DELETE repos/Dezoxy/notification-digest/actions/artifacts/ARTIFACT_ID
   ```
 
+- Found and fixed on 2026-12-02
+  ([PR #347](https://github.com/Dezoxy/notification-digest/pull/347)): from
+  2026-10-09 until then, the `azure-deploy` plan job printed the full nonsecret
+  Terraform input JSON and backend JSON in its public log on every plan run.
+  They were job-level `env` read from GitHub environment variables, which the
+  runner echoes unmasked, and they hold no credentials but do hold personal
+  identifiers (mail addresses, Telegram chat ids, resource names). This was
+  separate from the plan text, which `sensitive()` already masked. Both values
+  are now environment secrets of `azure-plan`, passed to one step only, with a
+  log mask registered per value of 8 or more characters, and the two variables
+  were deleted. The logs of the 55 affected runs were deleted on 2026-12-02 and
+  the remaining deploy-run logs were checked and found clean. Copies fetched by
+  third parties while the logs were public cannot be recalled; no credential
+  was exposed, so nothing was rotated. The `azure-plan-*` artifact residual
+  above is unchanged ([RISK-012](architecture/risks/architecture-risks.md)).
+
 - Runs triggered by fork pull requests get no secrets and no OIDC token (GitHub
   withholds both), and the repository requires maintainer approval for every
   external contributor. No workflow that runs on `pull_request` references an

@@ -61,9 +61,9 @@ delivers (14 if never summarized), and never republished verbatim: the public
 News Site gets a model-written summary plus a deep link back to the original
 — except the `relay` lane, which forwards whole posts verbatim into a
 Telegram topic by explicit owner configuration and never touches the site.
-The `positions` and `patreon` lane summaries also stay off the site; only if
-the owner sets `CONNECTOR_LANES` do they additionally reach ChatGPT through the
-MCP connector (ADR 15).
+The `positions` and `patreon` lane summaries also stay off the site; they
+additionally reach ChatGPT through the MCP connector (ADR 15), which
+`CONNECTOR_LANES` has enabled in production since 2026-12-02.
 
 **Data Classification**'s GDPR section is explicitly reasoning, not a legal
 opinion: it argues that summarizing one's own feeds for personal reading is
