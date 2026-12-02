@@ -46,6 +46,8 @@
  *   GET  /icon-maskable-512.png   -> PWA icon (purpose "maskable"), no token needed
  *   GET  /apple-touch-icon.png    -> iOS Home Screen icon, no token needed
  *   PUT  /ingest/:id              -> upsert a digest (x-ingest-key required)
+ *   PUT  /ingest/lane/:id         -> upsert a lane post (positions/patreon) into lane_posts
+ *                                    (x-ingest-key required); readable only via MCP, never the site
  *   GET  /t/:token/               -> index (EN, all view), newest-first, grouped by day
  *   GET  /t/:token/d/:id          -> single digest (EN, all view), with prev/next nav
  *   GET  /t/:token/daily/         -> same index, EN, filtered to kind='daily' only
@@ -76,7 +78,7 @@
  *   GET  /api/v1/:token/digests/daily/YYYY-MM-DD  -> JSON API: daily edition for that Budapest date
  *   GET  /api/v1/:token/digests/daily?limit=N     -> JSON API: newest N daily editions (1-14, default 7)
  *   GET  /api/v1/:token/health                    -> JSON API: status + latest daily edition
- *   POST /mcp/:token              -> MCP server (MCP_TOKEN, Streamable HTTP, stateless): four read-only tools
+ *   POST /mcp/:token              -> MCP server (MCP_TOKEN, Streamable HTTP, stateless): five read-only tools
  *   other methods on /mcp/:token  -> 405 (allow: POST), only with a valid token
  *   anything else                 -> plain 404, wrong token included
  *
@@ -179,8 +181,9 @@
  *   vapid.js      ES256 JWT signing for the push services (RFC 8292)
  *   notify.js     the fan-out: claim-once, newest-only, prune
  *   ingest.js     PUT /ingest: handler + every validator
+ *   lanes.js      PUT /ingest/lane + the MCP read of lane_posts (the only module that touches it)
  *   api.js        read-only JSON API (/api/v1, API_TOKEN)
- *   mcp.js        MCP server (/mcp, MCP_TOKEN): JSON-RPC, four read-only tools
+ *   mcp.js        MCP server (/mcp, MCP_TOKEN): JSON-RPC, five read-only tools
  *   handlers.js   the GET page handlers
  *   render-*.js   per-page renderers (shared helpers in render-shared.js)
  *
@@ -204,6 +207,7 @@ import { mcpTokenMatches, tokenMatches } from "./src/auth.js";
 import { handleApiHealth, handleDailyApi } from "./src/api.js";
 import { handleMcp } from "./src/mcp.js";
 import { handleIngest } from "./src/ingest.js";
+import { handleLaneIngest } from "./src/lanes.js";
 import {
   handleAboutPage,
   handleArcPage,
@@ -247,6 +251,9 @@ const FAVICON_ROUTES = {
 };
 
 const ROUTE_INGEST = /^\/ingest\/(\d+)$/;
+// Lane posts (positions/patreon): their own path, so neither ingest regex can
+// shadow the other, and their own table, which no site query reads.
+const ROUTE_INGEST_LANE = /^\/ingest\/lane\/(\d+)$/;
 
 const ROUTE_DIGEST = /^\/t\/([^/]+)\/(hu\/)?(daily\/|weekly\/)?d\/(\d+)$/;
 
@@ -339,6 +346,12 @@ export default {
     if (ingestMatch) {
       if (request.method !== "PUT") return notFound();
       return handleIngest(request, env, ingestMatch[1], ctx);
+    }
+
+    const laneIngestMatch = path.match(ROUTE_INGEST_LANE);
+    if (laneIngestMatch) {
+      if (request.method !== "PUT") return notFound();
+      return handleLaneIngest(request, env, laneIngestMatch[1]);
     }
 
     // The optional "hu/" segment selects the Hungarian chrome/translations,

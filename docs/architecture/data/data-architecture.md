@@ -5,7 +5,7 @@
 | Store | Purpose | Technology | Consistency |
 |---|---|---|---|
 | State Database (`state.db`) | System of record: collected items, per-source cursors, digests, delivery flags, and every derived artifact (deltas, arc keys, arc-context primers) | SQLite file on the VM's local ext4 (never the virtiofs share — SQLite fails to open there) | Strong, single writer — one Digest Runner process at a time, serialized by a host-level `flock` wrapper ([QA-06](../requirements/quality-attributes.md)) |
-| Site Database | Rendering copy of published digests and push subscriptions, serving the public News Site | Cloudflare D1 | Eventual from the VM's perspective — populated only by `PUT /ingest/:id`; disposable and rebuildable from `state.db` in principle ([A-03](../requirements/assumptions.md), not yet tested end to end) |
+| Site Database | Rendering copy of published digests and push subscriptions, serving the public News Site | Cloudflare D1 | Eventual from the VM's perspective — populated only by `PUT /ingest/:id` (and, for the opt-in lane posts, `PUT /ingest/lane/:id`); disposable and rebuildable from `state.db` in principle ([A-03](../requirements/assumptions.md), not yet tested end to end) |
 
 Modelled in [`../model/containers.dsl`](../model/containers.dsl) (the
 "Layer Data,Database" containers) and
@@ -21,7 +21,10 @@ items        one row per collected item, UNIQUE(source, source_id)
              -- simply fails the uniqueness check and is skipped.
 digests      one row per delivered (or pending) digest: kind (window/daily/
              weekly/patreon/positions/positions-quiet), body_md(+_hu), the
-             per-channel sent flags (email_sent/site_published/telegram_sent),
+             per-channel sent flags (email_sent/site_published/telegram_sent), the
+             connector_pending flag (a positions/patreon post not yet pushed
+             to the News Site's lane_posts table; used only when
+             CONNECTOR_LANES is set),
              and optional provenance (which model/effort produced it).
 cursors      PRIMARY KEY (source, scope) -> last_seen_id. The resume point
              every collector reads before fetching and advances only after
@@ -54,7 +57,10 @@ confuse the two stores. Its `digests` table holds only what a reader needs:
 needs them to decide what is new; a reader never needs to see uncollated raw
 items. D1 additionally holds `push_subscriptions` and `push_sent`, which have
 no `state.db` counterpart at all, because push delivery is a site-only
-concern.
+concern, and `lane_posts`, a disposable copy of the `positions` and `patreon`
+digests that the opt-in `CONNECTOR_LANES` push writes ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)). Only the MCP
+`list_lane_posts` tool reads it; no HTML route, search, arc page, push or JSON
+API does.
 
 ### The idempotency contract
 
@@ -113,7 +119,8 @@ to `items` rows that actually exist.
 
 `state.db` on the VM is the **system of record**. Cloudflare D1 is a
 **rendering copy**, populated only by the Digest Runner's own `PUT
-/ingest/:id` calls and never written to by anything else. In principle a
+/ingest/:id` (and opt-in `PUT /ingest/lane/:id`) calls and never written to
+by anything else. In principle a
 lost or corrupted D1 database can be rebuilt by re-publishing every digest
 from `state.db` — that is the entire justification for treating D1 as
 disposable — but this rebuild path has never been exercised end to end

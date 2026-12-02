@@ -198,6 +198,12 @@ export function byteLength(str) {
   return TEXT_ENCODER.encode(str).length;
 }
 
+// created_at: a parseable date string. Shared with the lane ingest (lanes.js)
+// so both tables hold timestamps that passed the same check.
+export function isValidCreatedAt(value) {
+  return typeof value === "string" && value.trim() !== "" && !Number.isNaN(Date.parse(value));
+}
+
 export function validateDigestPayload(payload) {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
     return { ok: false, error: "body must be a JSON object" };
@@ -222,11 +228,7 @@ export function validateDigestPayload(payload) {
     arc_contexts,
   } = payload;
 
-  if (
-    typeof created_at !== "string" ||
-    created_at.trim() === "" ||
-    Number.isNaN(Date.parse(created_at))
-  ) {
+  if (!isValidCreatedAt(created_at)) {
     return { ok: false, error: "created_at must be a valid date string" };
   }
   if (!isNonEmptyString(tldr, MAX_TLDR_BYTES)) {

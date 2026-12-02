@@ -10,7 +10,9 @@ Claude API models over workload identity federation when that call fails), and
 delivers a structured digest with deep links. Two lanes run outside that cascade on their
 own schedules and into their own Telegram topics: `patreon` (one paid post per
 message) and `positions` (the tracked-project tracker, silent when nothing
-material happened). A third mode, `relay`, forwards public-channel posts
+material happened). Both can additionally be published to the news-site
+Worker's MCP connector when `CONNECTOR_LANES` is set (off by default; ADR 15).
+A third mode, `relay`, forwards public-channel posts
 verbatim into a hub topic — no summarization, no state beyond a cursor.
 See PLAN.md for the full plan and current phase status.
 

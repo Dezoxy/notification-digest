@@ -94,6 +94,11 @@ Twelve ADRs, each naming its trade-off:
   instead of a full bundle (2026-11-26), trading more blob operations and an
   image-rollback limit for far less upload volume. The daily recovery copy keeps
   its format.
+- **ADR 15** lets the same connector also read the `positions` and `patreon`
+  lanes (2026-12-02) through a separate D1 table and a fifth read-only tool,
+  trading one more place the private tracker rests for not having to filter
+  the site's queries. Opt-in through `CONNECTOR_LANES`, off by default and not
+  live until the Worker migration is applied.
 
 ### The contracts you do not control
 

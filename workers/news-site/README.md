@@ -62,8 +62,9 @@ configuration**: `wrangler.jsonc` still just names `worker.js` as `main` (and
 | `src/vapid.js` | ES256 JWT signing for the push services (RFC 8292) |
 | `src/notify.js` | the fan-out: claim-once, newest-only, delivery, pruning |
 | `src/ingest.js` | `PUT /ingest`: handler plus every validator |
+| `src/lanes.js` | `PUT /ingest/lane/:id` plus the MCP read of `lane_posts` — the only module that names that table |
 | `src/api.js` | the read-only JSON API: `/api/v1/:token/...` daily editions + health |
-| `src/mcp.js` | the MCP server: `POST /mcp/:token`, stateless JSON-RPC, four read-only tools |
+| `src/mcp.js` | the MCP server: `POST /mcp/:token`, stateless JSON-RPC, five read-only tools |
 | `src/handlers.js` | the GET page handlers |
 | `src/render-*.js` | per-page renderers; shared helpers in `render-shared.js` |
 
@@ -313,6 +314,7 @@ only in the two `<link>` hrefs.
 | `GET /icon-512.v2.png`, `/icon-maskable-512.v2.png`, `/apple-touch-icon.v2.png` (and the unversioned `/icon-512.png` etc.) | PWA icons, same split: pages, the manifest and the notification icon reference only the `.v2` paths; the unversioned ones stay for installed apps and old manifests. |
 | `GET /fonts/*` | Self-hosted font files from `public/`, served by Cloudflare before the Worker runs; tokenless. |
 | `PUT /ingest/:id` | Upsert a digest. Requires the `x-ingest-key` header. |
+| `PUT /ingest/lane/:id` | Upsert a `positions`/`patreon` lane post into `lane_posts`. Requires `x-ingest-key`. Never shown on the site; read only via MCP. |
 | `GET /t/:token/` | Index, all kinds, newest first, grouped by day. `hu/` prefix for Hungarian chrome throughout. |
 | `GET /t/:token/daily/`, `/weekly/` | Same index filtered to that `kind` only; prev/next on digest pages stays within the kind. |
 | `GET /t/:token/w/2026-W32/` | One ISO week's ledger (Monday-start, Europe/Budapest). |
@@ -389,8 +391,8 @@ curl -s "https://news.tomhorvath.me/api/v1/<API_TOKEN>/health"
 ## MCP endpoint (ChatGPT connector)
 
 A minimal [Model Context Protocol](https://modelcontextprotocol.io) server so
-ChatGPT can be pointed at the digest as a custom connector. It has four
-read-only tools sharing code with the JSON API (`src/api.js`):
+ChatGPT can be pointed at the digest as a custom connector. It has five
+read-only tools; four share code with the JSON API (`src/api.js`):
 
 - `health` — the same JSON as `/api/v1/<API_TOKEN>/health`.
 - `get_daily_latest` — the same edition object as
@@ -406,6 +408,9 @@ read-only tools sharing code with the JSON API (`src/api.js`):
   summaries: each edition without `content` and `sources` (about 1.6 KB
   instead of 28 KB); `get_daily_by_date` fetches a full one. A bad `limit` is
   an `invalid_limit` tool error.
+- `list_lane_posts` — `{lane: "positions" | "patreon", limit?: 1-20, default 5}`,
+  newest first, full markdown bodies. See "Lane posts" below. `invalid_lane`
+  and `invalid_limit` are tool errors; an empty lane is `count: 0`.
 
 - Transport: Streamable HTTP, stateless. `POST /mcp/<MCP_TOKEN>` carries one
   JSON-RPC 2.0 message and gets one JSON response. No sessions, no SSE, no
@@ -425,6 +430,18 @@ workers.dev hostname: it sits outside the `tomhorvath.me` zone, so that zone's
 Bot Fight Mode / AI-bot blocking (which challenge the cloud-provider ASNs
 ChatGPT's connector calls originate from) and AI Labyrinth logging do not
 apply. Keep the value in the gitignored `.mcp-token.local`.
+
+### Lane posts
+
+The runner's `positions` (tracked-project tracker) and `patreon` (one summary
+per paid post, Hungarian) lanes are private and never appear on the HTML site,
+search, arcs, push notifications or `/api/v1`. They live in their own D1 table,
+`lane_posts`, written by `PUT /ingest/lane/:id` (same `x-ingest-key` auth and
+size caps as `/ingest/:id`; body `{lane, created_at, item_count, body_md,
+source_url?}`; idempotent upsert; no push) and readable only through
+`list_lane_posts`. `src/lanes.js` is the only module that names the table
+(`test/lanes.test.mjs` greps for it), so no site query can read it by accident.
+Post bodies are third-party-derived content.
 
 ## Deploy
 
@@ -596,6 +613,7 @@ wrangler d1 execute news-digests --remote --file migrations/0002-hu-columns.sql
 | `0007-deltas.sql` | `deltas` (nullable) on `digests`, for ingest v4 delta persistence — the digest page's "What changed" block and the arc page's per-appearance previously/now line. |
 | `0008-arc-context.sql` | `arc_context`, a new table (not a column) holding one durable background primer per *arc identity*, pushed as an optional `arc_contexts` field on ingest. |
 | `0010-provenance.sql` | `provenance` (nullable) on `digests`, for ingest v5 model provenance — the digest page's "Written by" / "Translated with" lines naming which model summarized (and, when translated, which model translated) the brief, and whether a Claude API fallback model served instead of the primary `claude -p` call. |
+| `0011-lane-posts.sql` | `lane_posts`, a new table (not `kind` values on `digests`) for the `positions`/`patreon` lanes, written by `PUT /ingest/lane/:id` and readable only via the MCP tool `list_lane_posts`. |
 
 ## Key rotation
 
@@ -656,6 +674,13 @@ curl -s -X PUT "$HOST/ingest/1" \
     "body_html": "<p class=\"tldr\"><strong>TL;DR:</strong> Smoke test digest.</p><h2>Test</h2><p>Hello.</p>",
     "body_md": "**TL;DR:** Smoke test digest.\n\n## Test\n\nHello."
   }'
+# -> {"ok":true}
+
+# ingest a lane post (readable only through the MCP list_lane_posts tool)
+curl -s -X PUT "$HOST/ingest/lane/2" \
+  -H "x-ingest-key: $KEY" \
+  -H "content-type: application/json" \
+  -d '{"lane": "positions", "created_at": "2026-08-05T16:00:00Z", "item_count": 1, "body_md": "Smoke test lane post."}'
 # -> {"ok":true}
 
 # read it back with the real token

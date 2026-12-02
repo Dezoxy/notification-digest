@@ -34,13 +34,16 @@ from digest.publish import (
     TelegramSendError,
     derive_topics,
     parse_failed_sources,
+    publish_lane_post,
     publish_to_site,
     send_telegram_post,
     send_telegram_tldr,
     send_telegram_tracker,
 )
 from digest.state import (
+    clear_digest_connector_pending,
     get_arc_keys,
+    get_connector_pending_digests,
     get_daily_allowed_urls,
     get_delivery_intent,
     get_deltas,
@@ -1048,4 +1051,52 @@ def deliver_pending(
             kind=kind,
         )
         all_ok = all_ok and ok
+    return all_ok
+
+
+def publish_connector_pending(conn: sqlite3.Connection, cfg: Config, kind: str) -> bool:
+    """PUT every connector-pending post of lane `kind` to the Worker; True iff all succeeded.
+
+    Drains ALL rows still flagged for the lane, so it is both the fresh publish
+    of this run's post and the retry of earlier failures -- call it on every
+    run of the lane, including quiet ones. A lane not in `cfg.connector_lanes`
+    is an immediate True. Failures log the digest id, lane and exception TYPE
+    only (never `str(exc)`), leave the flag set and never raise: this pass
+    must not disturb the lane's own Telegram delivery.
+    """
+    if kind not in cfg.connector_lanes:
+        return True
+    assert cfg.site_publish_url is not None and cfg.site_ingest_key is not None
+    all_ok = True
+    for digest_id, body_md, created_at, item_count in get_connector_pending_digests(conn, kind):
+        try:
+            source_url: str | None = None
+            if kind == "patreon":
+                try:
+                    source_url = get_digest_post_link(conn, digest_id)[0]
+                except LookupError:
+                    source_url = None
+            cloud_context.guard()
+            cloud_context.checkpoint(conn)
+            publish_lane_post(
+                digest_id,
+                kind,
+                body_md,
+                created_at,
+                item_count,
+                cfg.site_publish_url,
+                cfg.site_ingest_key,
+                source_url=source_url,
+            )
+            clear_digest_connector_pending(conn, digest_id)
+        except Exception as exc:
+            logger.error(
+                "connector publish of digest %d (lane=%s) failed: %s",
+                digest_id,
+                kind,
+                type(exc).__name__,
+            )
+            all_ok = False
+        else:
+            logger.info("connector publish of digest %d (lane=%s) done", digest_id, kind)
     return all_ok

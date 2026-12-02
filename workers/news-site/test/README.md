@@ -42,6 +42,7 @@ not mean to.
 | `fixtures.sql` | The same rows for a real local D1 (browser-based checks). |
 | `render.test.mjs` | The invariant suite. |
 | `design-system.test.mjs` | The design-system export (`scripts/design-system.mjs`): builds against the real `css.js` and fails when a custom property in the `tokens:start`/`tokens:end` block has no usage note. |
+| `lanes.test.mjs` | `PUT /ingest/lane/:id` (auth, validation, upsert, route isolation from `/ingest/:id`) and the isolation check that only `src/lanes.js` names `lane_posts`. The MCP read side is in `mcp.test.mjs`. |
 | `coverage.test.mjs` | Class-coverage guard: every class in the goldens or created by `client.js` must have a selector in `css.js` (or sit on the commented `JS_ONLY_HOOKS` list). `COVERAGE_REPORT=1` also lists dead-rule candidates. |
 | `golden.mjs` | Golden renderer/checker (`--update` / `--check` / `--bundle`). |
 | `golden/*.html` | Committed expected output (~1.2MB). |

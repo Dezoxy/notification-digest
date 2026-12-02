@@ -905,6 +905,46 @@ def publish_to_site(
         response.read()
 
 
+def publish_lane_post(
+    digest_id: int,
+    lane: str,
+    body_md: str,
+    created_at: str,
+    item_count: int,
+    publish_url: str,
+    ingest_key: str,
+    *,
+    source_url: str | None = None,
+    timeout_seconds: int = 30,
+) -> None:
+    """PUT one positions/patreon post to the Worker's hidden connector-lane endpoint.
+
+    Same auth header, user-agent and raise-unguarded contract as
+    `publish_to_site`: the caller (digest/deliver.py's
+    `publish_connector_pending`) catches, logs the type name only, and keeps
+    the retry flag. The Worker upserts by id, so a repeat PUT is harmless.
+    `source_url` (the Patreon post's own link) is sent only when truthy.
+    """
+    payload: dict[str, Any] = {
+        "lane": lane,
+        "created_at": created_at,
+        "item_count": item_count,
+        "body_md": body_md,
+    }
+    if source_url:
+        payload["source_url"] = source_url
+    data = json.dumps(payload).encode("utf-8")
+    url = f"{publish_url}/ingest/lane/{digest_id}"
+    headers = {
+        "content-type": "application/json",
+        "x-ingest-key": ingest_key,
+        "user-agent": _USER_AGENT,
+    }
+    request = urllib.request.Request(url, data=data, headers=headers, method="PUT")
+    with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+        response.read()
+
+
 def _local_header_label(created_at: str) -> str:
     """Render `created_at` (ISO8601 UTC) as an Europe/Budapest label, e.g. "Thu, Jul 31 · 18:07".
 
