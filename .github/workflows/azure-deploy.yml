@@ -42,15 +42,20 @@ jobs:
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       TF_IN_AUTOMATION: 'true'
-      TFVARS_JSON: ${{ vars.AZURE_TERRAFORM_VARS_JSON }}
-      BACKEND_JSON: ${{ vars.AZURE_TERRAFORM_BACKEND_JSON }}
     steps:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: v1.17.3
           terraform_wrapper: false
+      # TFVARS_JSON and BACKEND_JSON hold no credentials but do hold personal data
+      # (addresses, chat ids, resource names). The repository is public and the
+      # runner echoes a step's env block unmasked for variables, so they are
+      # environment secrets and are given to this one step only.
       - name: Validate and write reviewed backend and nonsecret configuration
+        env:
+          TFVARS_JSON: ${{ secrets.AZURE_TERRAFORM_VARS_JSON }}
+          BACKEND_JSON: ${{ secrets.AZURE_TERRAFORM_BACKEND_JSON }}
         run: |
           python - <<'PY'
           import json, os, re
@@ -62,11 +67,30 @@ jobs:
               values = json.loads(os.environ['TFVARS_JSON'])
               backend = json.loads(os.environ['BACKEND_JSON'])
           except (KeyError, ValueError):
-              raise SystemExit('Configure valid AZURE_TERRAFORM_VARS_JSON and AZURE_TERRAFORM_BACKEND_JSON objects.')
+              raise SystemExit('Configure valid AZURE_TERRAFORM_VARS_JSON and AZURE_TERRAFORM_BACKEND_JSON objects as environment SECRETS of the azure-plan environment (not variables).')
+          # A JSON blob stored as one secret is masked only as a whole string, so
+          # mask its parts too. The 8-character floor keeps values such as "true",
+          # "1" or "587" from turning unrelated log text into ***; they are not personal.
+          masked = set()
+          def mask(node):
+              if isinstance(node, dict):
+                  node = list(node.values())
+              if isinstance(node, list):
+                  for item in node:
+                      mask(item)
+              elif isinstance(node, str):
+                  for part in [node, *node.split(',')]:
+                      for line in part.strip().splitlines():
+                          line = line.strip()
+                          if len(line) >= 8 and line not in masked:
+                              masked.add(line)
+                              print(f'::add-mask::{line}')
+          mask(values)
+          mask(backend)
           if not isinstance(values, dict) or not isinstance(backend, dict):
               raise SystemExit('Terraform application and backend configuration must be JSON objects.')
           # production.auto.tfvars.json loads after image.auto.tfvars.json and would
-          # silently override the tracked pin, so the variable must not carry an image.
+          # silently override the tracked pin, so the secret must not carry an image.
           try:
               pin = json.loads(Path('infra/azure/image.auto.tfvars.json').read_text())['image']
           except (OSError, ValueError, KeyError, TypeError):
@@ -74,7 +98,7 @@ jobs:
           if 'image' in values:
               if values['image'] != pin:
                   raise SystemExit('AZURE_TERRAFORM_VARS_JSON sets an image that differs from the tracked pin in infra/azure/image.auto.tfvars.json; remove image from AZURE_TERRAFORM_VARS_JSON.')
-              print('::warning::AZURE_TERRAFORM_VARS_JSON still sets image (equal to the tracked pin). It is ignored; remove it from the variable.')
+              print('::warning::AZURE_TERRAFORM_VARS_JSON still sets image (equal to the tracked pin). It is ignored; remove it from the secret.')
               del values['image']
           required = {'resource_group_name', 'storage_account_name', 'container_name', 'key'}
           if set(backend) != required or not all(isinstance(v, str) for v in backend.values()):

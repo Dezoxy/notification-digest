@@ -1,6 +1,7 @@
 # Declared configuration from homelab defaults + host_vars on 2026-10-08.
 # Review parity against the final live configuration before cutover.
-# Copy reviewed configuration to an ignored local file or repository variable.
+# Copy reviewed configuration to an ignored local file or the
+# AZURE_TERRAFORM_VARS_JSON environment secret.
 # Personal identifiers below are placeholders. Secret values are copied separately.
 # All secret names resolve in the dedicated digest vault, never the homelab vault.
 storage_account_name = "REPLACE_WITH_GLOBALLY_UNIQUE_NAME"
