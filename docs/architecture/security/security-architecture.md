@@ -48,7 +48,7 @@ to what" below.
 | Digest Runner | News Site | `SITE_INGEST_KEY` sent as the `x-ingest-key` header on `PUT /ingest/:id` | Write-only: upsert one digest by id. Compared with hash-then-`timingSafeEqual`; the Worker fails closed (401) if the key is unset |
 | Digest Runner | SMTP relay | `SMTP_USER` / `SMTP_PASSWORD` | Sends the digest as e-mail. Implemented and still the default, but disabled in production |
 | Digest Runner | Azure Blob state, digest Key Vault | The runner's user-assigned managed identity (`notification-digest-runner`); Entra RBAC on the runtime container and on the digest Key Vault. Shared-key access to the storage accounts is disabled | Reads and writes the runtime state bundle and holds the Blob lease; resolves the Key Vault references that become job secrets. A separate backup-writer identity, attached only to the `backup` job, writes the independent backup account ([ADR 8](../decisions/0008-isolate-digest-azure-state-and-secrets.md)) |
-| ChatGPT (owner's account, on request) | News Site MCP endpoint | `MCP_TOKEN` in the path of `POST /mcp/<MCP_TOKEN>`, set in the connector as "No authentication" ([ADR 13](../decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md)) | Read access to the daily editions and, when `CONNECTOR_LANES` is set, the `positions` and `patreon` lane posts, through five read-only tools; no write ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)). OpenAI stores the connector URL, so it holds the token |
+| ChatGPT (owner's account, on request) | News Site MCP endpoint | `MCP_TOKEN` in the path of `POST /mcp/<MCP_TOKEN>`, set in the connector as "No authentication" ([ADR 13](../decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md)) | Read access to the daily editions and, since 2026-12-02 (`CONNECTOR_LANES` is set), the `positions` and `patreon` lane posts, through five read-only tools; no write ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)). OpenAI stores the connector URL, so it holds the token |
 | Reader (owner) | News Site | Possession of the full URL, `https://…/t/<SITE_TOKEN>/…` | Read access to the whole digest archive. No account, no password — the token in the path **is** the authorization |
 | GitHub Actions deploy workflows | Azure (Terraform plan and apply) | Azure OIDC federation from the `azure-plan` and `azure-production` environments, both restricted to `main`; no stored cloud credential and no SSH path | Plans and applies the app-owned stack in `infra/azure/`; cannot read secret values, which are never Terraform inputs ([ADR 7](../decisions/0007-run-digest-as-azure-jobs.md)) |
 | Azure Container Apps | GHCR | A read-only pull token held in the digest Key Vault | Pulls the pinned, versioned runtime image |
@@ -93,6 +93,8 @@ Secrets in play, by where they end up:
   workflow logs are world-readable. Plan and apply logs print the plain job
   settings as `(sensitive value)`, because `infra/azure/main.tf` marks their
   values sensitive, and Key Vault references never put a secret value in a plan.
+  The Terraform inputs reach the plan job as masked environment secrets since
+  2026-12-02, not as variables, which the runner echoes unmasked.
   The short-lived `azure-plan-*` artifact is a documented residual exposure:
   its variables file and binary plan hold the nonsecret settings in clear while
   it exists, and it is deleted once the plan is applied, or after one day at most

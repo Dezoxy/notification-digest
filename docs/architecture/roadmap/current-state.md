@@ -35,8 +35,8 @@ every mode shares one Telegram user session
 | window (`daytime`, `overnight`, `evening`) | ~6-hourly, split across three jobs (06 and 12 UTC plain; 00 UTC `hide:telegram`; 18 UTC `hide:telegram,site`) | Telegram TL;DR + news site |
 | daily (`daily`) | Once/day, 20:30 Budapest | Telegram daily topic + news site |
 | weekly (`weekly`) | Sunday, 21:45 Budapest | Telegram weekly topic + news site |
-| patreon (`patreon`) | Hourly | Its own Telegram topic only — never the site. With `CONNECTOR_LANES` set, also readable through the MCP connector ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)); not enabled in production |
-| positions (`positions`) | Every 4 hours | Its own Telegram topic only, silent when nothing material happened (NO-SIGNAL contract). With `CONNECTOR_LANES` set, also readable through the MCP connector ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)); not enabled in production |
+| patreon (`patreon`) | Hourly | Its own Telegram topic only — never the site. With `CONNECTOR_LANES` set, also readable through the MCP connector ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)); enabled in production since 2026-12-02 |
+| positions (`positions`) | Every 4 hours | Its own Telegram topic only, silent when nothing material happened (NO-SIGNAL contract). With `CONNECTOR_LANES` set, also readable through the MCP connector ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)); enabled in production since 2026-12-02 |
 | relay (`relay`) | Hourly | Its own Telegram topic, a verbatim forward, no model call |
 | backup (`backup`) | Daily, 04:15 UTC | Not a digest: copies a recovery bundle to the backup account |
 
@@ -82,11 +82,12 @@ prompt-design validation.
 
 ### What's enabled beyond the shipped defaults
 
-Three features ship default-off in this repository but are turned on for the
+Four features ship default-off in this repository but are turned on for the
 real deployment, per the reviewed non-secret job settings in `infra/azure/`
 (`production.auto.tfvars.example` shows their shape): Hungarian
 translation (`TRANSLATE_HU_ENABLED`), the daily web-verification pass
-(`VERIFY_DAILY_ENABLED`), and story-arc context primers (`CONTEXT_ENABLED`). The
+(`VERIFY_DAILY_ENABLED`), story-arc context primers (`CONTEXT_ENABLED`), and the
+connector lanes (`CONNECTOR_LANES=positions,patreon`, since 2026-12-02). The
 gap between the shipped default and the running configuration is tracked as
 [TD-005](../risks/technical-debt.md).
 
