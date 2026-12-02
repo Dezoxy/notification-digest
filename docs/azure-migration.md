@@ -494,7 +494,14 @@ The whole chain is automatic once jobs exist:
    call.) Docs-only, workflow-only and infra-only
    merges release nothing, and the pin file is deliberately outside the path
    filter, so a pin bump can never cut a release. A tag pushed by hand is
-   respected: later releases continue from the highest tag.
+   respected: later releases continue from the highest tag. A run whose commit
+   a release tag already contains releases nothing, so a run delayed behind a
+   newer merge cannot give older code a higher version than newer code. If a
+   merge to shipped files released nothing because GitHub dropped its push
+   event, run `auto-release` by hand (`gh workflow run auto-release.yml --ref
+   main`). It releases the tip of `main`, so use it only for that case: on a
+   commit a release already contains it does nothing, but after a
+   workflow-only merge it would cut a release with no new code in it.
    If the build fails after the tag exists, re-run the failed job: the tag
    stays, no image means no pin PR, and the next release continues from it.
 2. Renovate opens a PR that bumps the pin, and GitHub auto-merge (a repository

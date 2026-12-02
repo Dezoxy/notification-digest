@@ -17,7 +17,8 @@ name: auto-release
 # the generated PR notes; see scripts/release_dependency_notes.py.
 #
 # A tag pushed by hand (release.yml builds it) is respected: later automatic
-# releases continue from the highest tag.
+# releases continue from the highest tag. A commit a release tag already
+# contains is never released again (see `tag`).
 on:
   push:
     branches: [main]
@@ -27,6 +28,11 @@ on:
       - 'prompts/**'
       - 'pyproject.toml'
       - 'uv.lock'
+  # Recovery for a dropped push event (Actions outage): releases the tip of
+  # main. Dispatch it only when a shipped-files merge produced no release. It
+  # is a no-op on a commit a release already contains, but on any other tip
+  # (say, a workflow-only merge) it cuts a release with nothing new in it.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,6 +44,8 @@ concurrency:
 jobs:
   gate:
     # The same checks CI runs, so a red main is never released.
+    # A dispatch can name any branch; only main is ever released.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -66,8 +74,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --force --tags
-          if git tag --points-at "$GITHUB_SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "This commit already carries a release tag; nothing to do."
+          # --contains, not --points-at: a run delayed behind a newer merge
+          # (queued out of order, e.g. during an Actions outage) would
+          # otherwise tag this OLDER commit with a HIGHER number, and Renovate
+          # deploys the highest number. Its code already ships in that release.
+          if git tag --contains "$GITHUB_SHA" --list 'v*' | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "A release tag already contains this commit; nothing to do."
             exit 0
           fi
           tag=$(git tag --list 'v*' | python3 scripts/next_release_version.py)
