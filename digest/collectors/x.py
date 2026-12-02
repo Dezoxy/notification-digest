@@ -351,12 +351,17 @@ def _fallback_transaction_class() -> type:
     the instance flips to bypass mode for the rest of the process and hands
     out `_OMIT_TRANSACTION_ID` instead of a real id; `_install_transaction_
     fallback`'s `_send` wrapper turns that into an absent header.
+    An ``httpx.HTTPError`` during the handshake bypasses too: since twifork
+    2.4.1 it follows x.com's redirects and fetches several abs.twimg.com
+    chunks, so a redirect loop or a failed chunk fetch must not cost the
+    whole collect when the API call itself would still work.
     ``AccountLocked`` is not a ``ClientTransactionError`` and keeps propagating.
     """
     global _fallback_transaction_cls
     if _fallback_transaction_cls is not None:
         return _fallback_transaction_cls
 
+    from httpx import HTTPError
     from twikit.errors import ClientTransactionError
     from twikit.x_client_transaction import ClientTransaction
 
@@ -368,7 +373,7 @@ def _fallback_transaction_class() -> type:
         async def init(self, session: Any, headers: Any) -> None:
             try:
                 await super().init(session, headers)
-            except ClientTransactionError as exc:
+            except (ClientTransactionError, HTTPError) as exc:
                 # Type name only: the message could embed page content.
                 logger.warning(
                     "x transaction-id handshake unavailable (%s); continuing without the header",

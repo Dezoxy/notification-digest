@@ -336,8 +336,11 @@ procedure when it happens.
 
 **Symptom:** `x auth/cookie error: Unauthorized` in the run logs, `"x": "failed"`
 in `run_summary`, and `failed_sources: ["x"]` on the digest. Since 2026-11-17 it is
-usually preceded by `x transaction-id handshake unavailable (InvalidSession)`; that
-warning on its own (with `"x": "ok"`) is X's new web client, not a dead cookie, and
+usually preceded by `x transaction-id handshake unavailable (InvalidSession)`: a dead
+cookie is served X's logged-out page, which the handshake cannot sign from. Since
+twifork 2.4.1 a live cookie completes the handshake, so that warning on its own (with
+`"x": "ok"`) means the handshake itself broke -- an X layout change, or a failed
+abs.twimg.com fetch; the type name in parentheses says which -- not a dead cookie, and
 needs no rotation.
 
 ### 1. Use a dedicated browser session
