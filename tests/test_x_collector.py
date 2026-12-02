@@ -1418,6 +1418,13 @@ def _mock_client(handler):
 
 
 def _new_web_client_handler(api_requests, home_requests):
+    """x.com as twifork 2.4.1 sees it when the handshake cannot work.
+
+    ``/`` answers a logged-in cookie with an empty 307 to ``/home`` (which
+    twifork now follows), and ``/home`` serves a page with no signer the
+    handshake can read, so it raises ``InvalidSession``. Both responses set a
+    cookie, so the leak test sees what a real redirect chain would hand back.
+    """
     import httpx
 
     def handler(request):
@@ -1425,8 +1432,14 @@ def _new_web_client_handler(api_requests, home_requests):
             api_requests.append(request)
             return httpx.Response(200, json=_EMPTY_NOTIFICATIONS)
         home_requests.append(request)
+        if request.url.path == "/":
+            return httpx.Response(
+                307, headers={"location": "/home", "set-cookie": "twid=u%3D1; Path=/"}
+            )
         return httpx.Response(
-            307, headers={"location": "/home", "set-cookie": "twid=u%3D1; Path=/"}
+            200,
+            text="<html><body>no signer here</body></html>",
+            headers={"set-cookie": "guest_id=v1%3A1; Path=/"},
         )
 
     return handler
@@ -1442,9 +1455,30 @@ async def test_handshake_failure_falls_back_to_headerless_requests(caplog):
 
     assert len(api) == 2
     assert all("x-client-transaction-id" not in r.headers for r in api)
-    assert len(home) == 1
+    assert [r.url.path for r in home] == ["/", "/home"]
     warnings = [r.getMessage() for r in caplog.records if "handshake" in r.getMessage()]
     assert warnings == [_FALLBACK_WARNING]
+
+
+async def test_handshake_redirect_loop_falls_back_to_headerless_requests(caplog):
+    import httpx
+
+    api = []
+
+    def handler(request):
+        if request.url.path == "/i/api/2/notifications/all.json":
+            api.append(request)
+            return httpx.Response(200, json=_EMPTY_NOTIFICATIONS)
+        return httpx.Response(307, headers={"location": "/home"})
+
+    client = _mock_client(handler)
+
+    with caplog.at_level(logging.WARNING, logger="digest.collectors.x"):
+        await client.v11.notifications_all(20, None)
+
+    assert len(api) == 1
+    assert "x-client-transaction-id" not in api[0].headers
+    assert "handshake unavailable (TooManyRedirects)" in caplog.text
 
 
 async def test_failed_handshake_does_not_leak_cookies_into_the_jar():

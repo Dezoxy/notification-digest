@@ -405,7 +405,7 @@ requires-dist = [
     { name = "nh3", specifier = ">=0.2" },
     { name = "python-dotenv", specifier = ">=1.0" },
     { name = "telethon", specifier = ">=1.36" },
-    { name = "twifork", specifier = "==2.4.0" },
+    { name = "twifork", specifier = "==2.4.1" },
 ]
 
 [package.metadata.requires-dev]
@@ -953,7 +953,7 @@ wheels = [
 
 [[package]]
 name = "twifork"
-version = "2.4.0"
+version = "2.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -965,9 +965,9 @@ dependencies = [
     { name = "pyotp" },
     { name = "webvtt-py" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ea/2f/b6e46d7c1afb9f5cc384a228c679fbd5ac966dc9ddf06319fd54c620a89b/twifork-2.4.0.tar.gz", hash = "sha256:cd8b70a484a94b64d00fc0b111983a976b59cbfe378260432544c00d562c1794", size = 133871, upload-time = "2026-08-30T15:52:07.142Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/69/33/6304a23fede33757a8463216160d53cbb4d7ee268b49e55ddfea1aa252eb/twifork-2.4.1.tar.gz", hash = "sha256:5723328f719d50d7cd0856a6417d92fe99d31e80d4e353ea41fcde15a4e7d01f", size = 137140, upload-time = "2026-11-27T01:03:52.92Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/51/05/088df0268236832d5b7672f148baf71c8bb6ad65c73f4885850de71ddbfc/twifork-2.4.0-py3-none-any.whl", hash = "sha256:3957d7dd6c957053aa654a9bacffb804e82d2e3e0c7ab8a79cf2f62bed170c32", size = 147565, upload-time = "2026-08-30T15:52:05.727Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/9b/d96203dd79d8cbc2160263c858c6d7a5f25a25a7ab706858eb7301720840/twifork-2.4.1-py3-none-any.whl", hash = "sha256:dcf0519cec67d3433fa9e3a3cb4a9fdda0f59ed1b610e3116bdf830da623062a", size = 150914, upload-time = "2026-11-27T01:03:51.707Z" },
 ]
 
 [[package]]
