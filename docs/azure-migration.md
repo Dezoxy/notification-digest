@@ -117,7 +117,7 @@ needed by the recovery process. Never fall back to account keys or local state
 when Entra access fails. GitHub OIDC authenticates backend access with
 `use_azuread_auth=true` and `use_oidc=true`; no HCP token is needed.
 
-GitHub environment variable `AZURE_TERRAFORM_BACKEND_JSON` contains exactly:
+GitHub environment secret `AZURE_TERRAFORM_BACKEND_JSON` contains exactly:
 
 ```json
 {
@@ -191,9 +191,13 @@ locations. Then import `azurerm_resource_group.digest` using its ARM ID before
 the first workflow plan. The import needs the reviewed Terraform variables;
 do not improvise defaults or bypass backend access failures.
 
-Supply `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
-`AZURE_TERRAFORM_BACKEND_JSON` and `AZURE_TERRAFORM_VARS_JSON` as GitHub environment
-**variables**. Both plan and apply environments need the same identity,
+Supply `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` as
+GitHub environment **variables**, and `AZURE_TERRAFORM_BACKEND_JSON` and
+`AZURE_TERRAFORM_VARS_JSON` as GitHub environment **secrets** of `azure-plan`.
+The two JSON values hold no credentials but do hold personal data, and this
+repository is public: the runner echoes a step's environment into the
+world-readable log and does not mask variables, while it does mask secrets.
+Both plan and apply environments need the same identity,
 subscription and backend locations. `AZURE_TERRAFORM_VARS_JSON` contains reviewed
 nonsecret Terraform inputs, including `key_vault_name` and the environment-name
 to secret-name map `secret_names`, but **not** `image`, which is pinned in the
@@ -201,6 +205,17 @@ tracked [image.auto.tfvars.json](../infra/azure/image.auto.tfvars.json) (see
 [Image upgrades](#image-upgrades)). Terraform constructs versionless references
 to the new vault. Secret values never enter Terraform inputs or managed secret
 resources. Do not configure `TF_API_TOKEN` for this Azure stack.
+
+A GitHub secret cannot be read back, so the working copy of
+`AZURE_TERRAFORM_VARS_JSON` is a private file kept outside the repository. To
+change a value, edit that file and run:
+
+```sh
+gh secret set AZURE_TERRAFORM_VARS_JSON --env azure-plan < path/to/private.json
+```
+
+Then plan and apply as before. The same applies to
+`AZURE_TERRAFORM_BACKEND_JSON`.
 
 Start from [production.auto.tfvars.example](../infra/azure/production.auto.tfvars.example).
 The app configuration was rendered offline from the declared homelab defaults
@@ -525,9 +540,9 @@ only if `scripts/azure_release_guard.py` accepts it.
 `azure-deploy` runs queue behind it for up to about an hour.
 
 **One-time step.** Remove the `image` key from `AZURE_TERRAFORM_VARS_JSON`. The
-workflow writes that variable to `production.auto.tfvars.json`, which Terraform
+workflow writes that secret to `production.auto.tfvars.json`, which Terraform
 loads after the pin and would silently override it. Every plan therefore fails
-if the variable still sets an image different from the pin, and ignores one equal
+if the secret still sets an image different from the pin, and ignores one equal
 to the pin with a warning. Do this before the first pin PR merges.
 
 **What the guard accepts.** An empty plan finishes successfully without applying
@@ -667,7 +682,7 @@ the smoke test in step 5 is part of the setup, not an optional extra.
      (`svac_...`) and, optionally, the workspace ID (`wrkspc_...`).
 
 3. **Variables.** Add the non-secret values to `app_env` in the
-   `AZURE_TERRAFORM_VARS_JSON` variable of the `azure-plan` GitHub environment
+   `AZURE_TERRAFORM_VARS_JSON` secret of the `azure-plan` GitHub environment
    (the shape is in
    [production.auto.tfvars.example](../infra/azure/production.auto.tfvars.example)):
    `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`,
