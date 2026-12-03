@@ -13,8 +13,8 @@ notificationDigest = softwareSystem "Notification Digest" "Collects the owner's 
     }
 
     group "Cloudflare edge (internet-facing)" {
-        site = container "News Site" "Serves the digest archive to the owner, a read-only JSON API and MCP endpoint for daily editions, and authenticated ingest from the runner." "Cloudflare Worker, JavaScript" "Layer Deliver,Internet-exposed"
-        siteDb = container "Site Database" "Rendering copy of published digests, serving the site. Disposable: rebuilt from the runner." "Cloudflare D1" "Layer Data,Database"
+        site = container "News Site" "Serves the digest archive to the owner, a read-only JSON API, an MCP endpoint for daily editions and lane posts, and authenticated ingest from the runner." "Cloudflare Worker, JavaScript" "Layer Deliver,Internet-exposed"
+        siteDb = container "Site Database" "Rendering copy of published digests, serving the site, and of the lane posts served only over MCP. Disposable: rebuilt from the runner." "Cloudflare D1" "Layer Data,Database"
     }
 }
 
