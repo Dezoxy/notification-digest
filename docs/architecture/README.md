@@ -111,11 +111,14 @@ checked 2026-10-23), and at 13 with ChatGPT (re-rendered and checked
 2026-11-22: ChatGPT sits on the owner's side of the system and crosses no
 collector line).
 
-On 2026-12-02 (ADR 15) the description of ChatGPT and of its arrow to the News
-Site changed to say that it also reads the `positions` and `patreon` lanes. No
-element or relationship was added or moved. Those strings appear in the views
-that draw ChatGPT, and none of them was re-rendered after the text changed, so
-their label fit is unchecked and no register row is upgraded.
+On 2026-12-02 (ADR 15) the descriptions of ChatGPT, of its arrow to the News
+Site, of the News Site and of the Site Database changed to say that the
+connector also serves the `positions` and `patreon` lanes. No element or
+relationship was added or moved. `Context`, `Landscape`, `Containers`,
+`Security`, `ProductionDeployment` and `DigestRun` draw those strings; all six
+were exported on 2026-12-03 and looked at as downscaled PNGs: every changed
+label and description fits its box and overlaps nothing. That is not a check at
+reading size, so no register row is upgraded.
 
 ## Decisions
 
