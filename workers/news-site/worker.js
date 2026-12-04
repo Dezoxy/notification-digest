@@ -11,12 +11,10 @@
  *   Anyone who has the URL can read; anyone who doesn't gets an
  *   indistinguishable 404, same as any other wrong path.
  *
- * Four separate secrets, four separate audiences:
+ * Three separate secrets, three separate audiences:
  *   - SITE_TOKEN — the reader-facing capability token, part of the URL path.
  *   - INGEST_KEY — a machine credential the digest VM sends as `x-ingest-key`
  *     to push new digests. Never exposed to readers.
- *   - API_TOKEN — a read-only machine credential in the path of /api/v1/...,
- *     scoped to the daily-edition JSON. Optional: the API is off when unset.
  *   - MCP_TOKEN — a read-only credential in the path of /mcp/<MCP_TOKEN>, the
  *     MCP (Model Context Protocol) endpoint for chat clients such as ChatGPT.
  *     Optional: the endpoint is off when unset.
@@ -34,7 +32,7 @@
  * have no daily/weekly/week variant of their own — each spans, or stands
  * outside, the whole archive rather than belonging to one view). No view
  * segment is the ALL view (every digest, mixed).
- *   GET  /robots.txt              -> disallow all except ChatGPT-User on /api/v1/, no token
+ *   GET  /robots.txt              -> disallow everything for every agent, no token
  *   GET  /favicon.svg             -> tab icon, no token needed (legacy path, 1 day)
  *   GET  /favicon.v2.svg          -> same bytes, versioned + immutable (ICON_VERSION)
  *   GET  /fonts/*                 -> NOT this Worker: Workers Static Assets serves
@@ -74,11 +72,7 @@
  *   POST /t/:token/push/subscribe -> store/refresh one device's push subscription
  *   POST /t/:token/push/unsubscribe -> forget one device
  *   POST /t/:token/push/latest    -> what the service worker should show, localized (the token root)
- *   GET  /api/v1/:token/digests/daily/latest      -> JSON API (API_TOKEN, not SITE_TOKEN): newest daily
- *   GET  /api/v1/:token/digests/daily/YYYY-MM-DD  -> JSON API: daily edition for that Budapest date
- *   GET  /api/v1/:token/digests/daily?limit=N     -> JSON API: newest N daily editions (1-14, default 7)
- *   GET  /api/v1/:token/health                    -> JSON API: status + latest daily edition
- *   POST /mcp/:token              -> MCP server (MCP_TOKEN, Streamable HTTP, stateless): eight read-only tools
+ *   POST /mcp/:token              -> MCP server (MCP_TOKEN, Streamable HTTP, stateless): thirteen read-only tools
  *   other methods on /mcp/:token  -> 405 (allow: POST), only with a valid token
  *   anything else                 -> plain 404, wrong token included
  *
@@ -166,7 +160,7 @@
  * wrangler's bundler folds back into one deployed script (no build config):
  *
  *   config.js     tunable caps, shape regexes, the arc-identity fold
- *   auth.js       keyMatches/tokenMatches/apiTokenMatches/mcpTokenMatches (timing-safe secret compare)
+ *   auth.js       keyMatches/tokenMatches/mcpTokenMatches (timing-safe secret compare)
  *   http.js       response constructors + esc()
  *   dates.js      Europe/Budapest formatting, ISO-week arithmetic
  *   strings.js    the EN/HU chrome vocabulary
@@ -182,8 +176,8 @@
  *   notify.js     the fan-out: claim-once, newest-only, prune
  *   ingest.js     PUT /ingest: handler + every validator
  *   lanes.js      PUT /ingest/lane + the MCP read of lane_posts (the only module that touches it)
- *   api.js        read-only JSON API (/api/v1, API_TOKEN)
- *   mcp.js        MCP server (/mcp, MCP_TOKEN): JSON-RPC, eight read-only tools
+ *   api.js        shared read functions behind the MCP tools (digests of every kind, health, search)
+ *   mcp.js        MCP server (/mcp, MCP_TOKEN): JSON-RPC, thirteen read-only tools
  *   handlers.js   the GET page handlers
  *   render-*.js   per-page renderers (shared helpers in render-shared.js)
  *
@@ -204,7 +198,6 @@ import {
   handlePushUnsubscribe,
 } from "./src/push.js";
 import { mcpTokenMatches, tokenMatches } from "./src/auth.js";
-import { handleApiHealth, handleDailyApi } from "./src/api.js";
 import { handleMcp } from "./src/mcp.js";
 import { handleIngest } from "./src/ingest.js";
 import { handleLaneIngest } from "./src/lanes.js";
@@ -274,24 +267,17 @@ const ROUTE_SW = /^\/t\/([^/]+)\/sw\.js$/;
 // {"lang":"hu"} in the body. See src/push.js.
 const ROUTE_PUSH = /^\/t\/([^/]+)\/push\/(key|subscribe|unsubscribe|latest)$/;
 
-// Read-only JSON API, authenticated by API_TOKEN (not SITE_TOKEN). See src/api.js.
-const ROUTE_API_DAILY = /^\/api\/v1\/([^/]+)\/digests\/daily(?:\/(latest|\d{4}-\d{2}-\d{2}))?$/;
-
-const ROUTE_API_HEALTH = /^\/api\/v1\/([^/]+)\/health$/;
-
-// MCP endpoint, authenticated by MCP_TOKEN (not API_TOKEN). See src/mcp.js.
+// MCP endpoint, authenticated by MCP_TOKEN (not SITE_TOKEN). See src/mcp.js.
 const ROUTE_MCP = /^\/mcp\/([^/]+)$/;
 
 const ROUTE_INDEX = /^\/t\/([^/]+)\/(hu\/)?(daily\/|weekly\/)?(?:w\/(\d{4})-W(\d{2})\/)?$/;
 
 // Named groups override every `*` group (RFC 9309), including the managed
-// `User-agent: * / Allow: /` block Cloudflare prepends. ChatGPT-User
-// (user-initiated fetches) may read only the token-gated /api/v1/ prefix,
-// which reveals no token; OAI-SearchBot and everyone else stay disallowed.
+// `User-agent: * / Allow: /` block Cloudflare prepends, so the two OpenAI
+// agents keep their own groups. Everything is disallowed for every agent.
 export const ROBOTS_TXT =
   [
     "User-agent: ChatGPT-User",
-    "Allow: /api/v1/",
     "Disallow: /",
     "",
     "User-agent: OAI-SearchBot",
@@ -487,16 +473,6 @@ export default {
         weekParam = { year, week };
       }
       return handleIndexPage(env, indexMatch[1], url, lang, view, weekParam);
-    }
-
-    const apiDailyMatch = path.match(ROUTE_API_DAILY);
-    if (apiDailyMatch && request.method === "GET") {
-      return handleDailyApi(env, apiDailyMatch[1], apiDailyMatch[2], url);
-    }
-
-    const apiHealthMatch = path.match(ROUTE_API_HEALTH);
-    if (apiHealthMatch && request.method === "GET") {
-      return handleApiHealth(env, apiHealthMatch[1]);
     }
 
     // Token first, for every method: a wrong token (or no MCP_TOKEN) is the

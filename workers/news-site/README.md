@@ -47,7 +47,7 @@ configuration**: `wrangler.jsonc` still just names `worker.js` as `main` (and
 | | |
 | --- | --- |
 | `src/config.js` | tunable caps, shape regexes, the arc-identity fold |
-| `src/auth.js` | `keyMatches`/`tokenMatches`/`apiTokenMatches`/`mcpTokenMatches` — timing-safe secret compare |
+| `src/auth.js` | `keyMatches`/`tokenMatches`/`mcpTokenMatches` — timing-safe secret compare |
 | `src/http.js` | response constructors and `esc()` |
 | `src/dates.js` | Europe/Budapest formatting, ISO-week arithmetic |
 | `src/strings.js` | the EN/HU chrome vocabulary (key-for-key parity, tested) |
@@ -63,8 +63,8 @@ configuration**: `wrangler.jsonc` still just names `worker.js` as `main` (and
 | `src/notify.js` | the fan-out: claim-once, newest-only, delivery, pruning |
 | `src/ingest.js` | `PUT /ingest`: handler plus every validator |
 | `src/lanes.js` | `PUT /ingest/lane/:id` plus the MCP read of `lane_posts` — the only module that names that table |
-| `src/api.js` | the read-only JSON API: `/api/v1/:token/...` daily editions + health; also the window-digest reads the MCP tools use |
-| `src/mcp.js` | the MCP server: `POST /mcp/:token`, stateless JSON-RPC, eight read-only tools |
+| `src/api.js` | the shared read functions behind the MCP tools: digests of every kind (daily, window, weekly), the edition object, health freshness, FTS search |
+| `src/mcp.js` | the MCP server: `POST /mcp/:token`, stateless JSON-RPC, thirteen read-only tools |
 | `src/handlers.js` | the GET page handlers |
 | `src/render-*.js` | per-page renderers; shared helpers in `render-shared.js` |
 
@@ -211,36 +211,29 @@ suspenders against a crawler that ignores `robots.txt`) and
 `Content-Type: text/html; charset=utf-8`. `GET /robots.txt` itself needs no
 token. On the custom domains, Cloudflare's managed robots block prepends
 `User-agent: *` / `Allow: /` in front of it, so the body uses named groups (which override every `*` group)
-to stay deterministic: `ChatGPT-User` may fetch only `/api/v1/` (still
-token-gated and `noindex`), `OAI-SearchBot` and everyone else are disallowed.
+to stay deterministic: every agent, `ChatGPT-User` and `OAI-SearchBot` included, is disallowed from everything.
 
-Four independent secrets, four independent audiences — a leaked reader link
+Three independent secrets, three independent audiences — a leaked reader link
 must never grant write access, and vice versa:
 
 - `SITE_TOKEN` — the reader capability token, embedded in the URL path.
 - `INGEST_KEY` — a machine credential the digest VM sends as the
   `x-ingest-key` header on every `PUT /ingest/:id`. Never shown to readers.
-- `API_TOKEN` — a read-only machine credential in the path of
-  `/api/v1/<API_TOKEN>/...`, scoped to the daily-edition JSON (no site pages,
-  no push, no ingest). It is in the path because ChatGPT-style URL fetchers
-  cannot send auth headers. It is separate from `SITE_TOKEN` so it can be
-  revoked without re-sharing the Telegram link or reinstalling the Home Screen
-  app, and a leaked reader link does not unlock the API, nor the other way
-  round. JSON responses carry `Content-Type: application/json; charset=utf-8`,
-  `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`,
-  `X-Robots-Tag: noindex, nofollow` and `X-Content-Type-Options: nosniff`.
 - `MCP_TOKEN` — a read-only credential in the path of `/mcp/<MCP_TOKEN>`,
   for the MCP endpoint a chat client (ChatGPT) connects to. Separate from
-  `API_TOKEN` so the connector can be revoked without touching the API
-  client, and vice versa.
+  `SITE_TOKEN` so the connector can be revoked without re-sharing the
+  Telegram link or reinstalling the Home Screen app, and a leaked reader link
+  does not unlock it. MCP responses carry `Content-Type: application/json;
+  charset=utf-8`, `Cache-Control: private, no-store`, `Referrer-Policy:
+  no-referrer`, `X-Robots-Tag: noindex, nofollow` and
+  `X-Content-Type-Options: nosniff`.
 
-All four are compared with a hash-then-`timingSafeEqual` helper (same pattern
+All three are compared with a hash-then-`timingSafeEqual` helper (same pattern
 as the sibling `workers/polymarket-proxy` Worker), so none can be recovered
 byte-by-byte via response-time measurement. The Worker fails closed if any
 secret is unset — an unauthenticated ingest endpoint or reader path is worse
-than a broken one. With `API_TOKEN` unset the API simply does not exist: every
-`/api/v1/...` path returns the uniform `404`; likewise `/mcp/...` with
-`MCP_TOKEN` unset.
+than a broken one. With `MCP_TOKEN` unset the endpoint simply does not exist:
+every `/mcp/...` path returns the uniform `404`.
 
 `body_html` in the digest payload arrives **pre-sanitized by the app**
 (Python `nh3`) and is stored and served verbatim inside the article — it is
@@ -309,7 +302,7 @@ only in the two `<link>` hrefs.
 
 | Route | Serves |
 | --- | --- |
-| `GET /robots.txt` | Named groups: `ChatGPT-User` allowed on `/api/v1/` only; `OAI-SearchBot` and `*` disallowed. |
+| `GET /robots.txt` | Named groups for `ChatGPT-User`, `OAI-SearchBot` and `*`: everything disallowed for every agent. |
 | `GET /favicon.v2.svg`, `/favicon.svg` | Tab icon (the "n." monogram, rounded ground). The versioned path is what pages reference (`immutable`, 1 year); the unversioned one serves the same bytes with `max-age=86400`. |
 | `GET /icon-512.v2.png`, `/icon-maskable-512.v2.png`, `/apple-touch-icon.v2.png` (and the unversioned `/icon-512.png` etc.) | PWA icons, same split: pages, the manifest and the notification icon reference only the `.v2` paths; the unversioned ones stay for installed apps and old manifests. |
 | `GET /fonts/*` | Self-hosted font files from `public/`, served by Cloudflare before the Worker runs; tokenless. |
@@ -328,102 +321,99 @@ only in the two `<link>` hrefs.
 | `POST /t/:token/push/subscribe` | Store or refresh one device's push subscription. |
 | `POST /t/:token/push/unsubscribe` | Forget one device. |
 | `POST /t/:token/push/latest` | What the service worker should show, in the subscription's language. |
-| `GET /api/v1/:token/digests/daily/latest` | JSON: the newest daily edition. `:token` is `API_TOKEN`. |
-| `GET /api/v1/:token/digests/daily/YYYY-MM-DD` | JSON: the daily edition for that Europe/Budapest date. |
-| `GET /api/v1/:token/digests/daily?limit=N` | JSON: the newest `N` daily editions (1-14, default 7). |
-| `GET /api/v1/:token/health` | JSON: today's date, whether today's daily is published, the latest daily. |
 | `POST /mcp/:token` | MCP (JSON-RPC 2.0, Streamable HTTP, stateless). `:token` is `MCP_TOKEN`. |
 | other methods on `/mcp/:token` | `405` with `Allow: POST`, only with a valid token; a wrong token is the uniform `404`. |
 | anything else | Plain `404`, wrong token included. |
 
-## JSON API (daily editions)
-
-A stable, machine-readable source for the completed evening daily brief, for
-example a scheduled ChatGPT task. Read-only, `GET` only, authenticated by
-`API_TOKEN` in the path (see "Trust model"). The evening daily is normally
-published about 20:35 Europe/Budapest, so a fetch at 21:30 with a retry at
-22:30 on `not_published_yet` fits.
-
-Edition semantics:
-
-- Only `kind = 'daily'` rows. `date` is the Europe/Budapest calendar date of
-  `created_at`, DST-correct. `edition_id` is `daily-YYYY-MM-DD` and stable: use
-  it for duplicate prevention.
-- Several rows on one date: newest `created_at` wins, then highest `id`.
-- `status` is always `"complete"`: a row only exists after a full ingest.
-  `content_hash` (`sha256:` of the Markdown body) changes if an edition is
-  re-ingested.
-
-Edition object: `schema_version`, `edition_id`, `digest_id`, `edition_type`,
-`status`, `date`, `timezone`, `published_at` (Budapest offset),
-`published_at_utc`, `title`, `tldr`, `content` (`format: "markdown"`, `body`),
-`sources` (`label` + `url`, de-duplicated links from the body), `topics`,
-`deltas`, `stats` (`item_count`, `section_count`, `source_counts`),
-`failed_sources`, `content_hash`. The list endpoint wraps these in
-`{schema_version, timezone, count, editions}`.
-
-Deliberately absent: `canonical_url` (the site URL needs `SITE_TOKEN`, which
-this scope must never emit), and provenance, `body_html` and the Hungarian
-columns (internal or site-only).
-
-| Status | When |
-| --- | --- |
-| `200` | Edition, list or health. |
-| `400` | `invalid_date` (not a real calendar date), `invalid_limit` (not an integer 1-14). |
-| `404` | `not_published_yet` + `Retry-After: 3600`: today before publication, or a future date. |
-| `404` | `not_found`: a past date with no edition, or an empty archive. |
-| `500` | `internal_error`, generic; the detail stays in the Worker log. |
-| `404` (plain text) | Wrong or missing token, `API_TOKEN` unset, or a non-`GET` method: the uniform site `404`. |
-
-Errors are JSON, `{schema_version, error: {code, message}}`. Health returns
-`status`, `timezone`, `today`, `today_published` and `latest_daily`
-(`edition_id`, `digest_id`, `date`, `published_at`, or `null`).
-
-Logging: one JSON line per request with `event`, `route`, `status` and, where
-known, `digest_id`/`date`/`count`. Never the token, URL or headers.
-
-```bash
-curl -s "https://news.tomhorvath.me/api/v1/<API_TOKEN>/digests/daily/latest"
-curl -s "https://news.tomhorvath.me/api/v1/<API_TOKEN>/digests/daily?limit=3"
-curl -s "https://news.tomhorvath.me/api/v1/<API_TOKEN>/health"
-```
-
 ## MCP endpoint (ChatGPT connector)
 
 A minimal [Model Context Protocol](https://modelcontextprotocol.io) server so
-ChatGPT can be pointed at the digest as a custom connector. It has eight
-read-only tools; four share code with the JSON API (`src/api.js`) and three
-read the 6-hourly window digests, which have no JSON API route:
+ChatGPT can be pointed at the digest as a custom connector. It has thirteen
+read-only tools, all built from the read functions in `src/api.js`:
 
-- `health` — the same JSON as `/api/v1/<API_TOKEN>/health`.
-- `get_daily_latest` — the same edition object as
-  `/api/v1/<API_TOKEN>/digests/daily/latest`. It is the newest published
-  edition, which may be from a previous day: check `date`/`edition_id`. With
-  no edition at all it returns a tool error (`isError: true`), not a JSON-RPC
-  error.
-- `get_daily_by_date` — `{date: "YYYY-MM-DD"}`, the same edition object as
-  `/api/v1/<API_TOKEN>/digests/daily/<date>`. `invalid_date`,
-  `not_published_yet` and `not_found` are tool errors carrying
+- `get_briefing` — the preferred tool for "what is new": one call returning
+  `{schema_version, timezone, generated_at, generated_at_utc, since_id, health,
+  daily, windows, windows_truncated, lanes, next_since_id}`. Without `since_id`
+  it returns the newest daily edition, the window digests created after it
+  (newest first, at most 4, `windows_truncated` when more matched) and the
+  newest 2 posts of each lane. With `since_id` it returns the daily only if its
+  `digest_id` is larger, and windows and lane posts with a larger id. Keep the
+  returned `next_since_id` (the highest id in the database, not just in the
+  response) and pass it back as `since_id` next time. `include_sources`
+  defaults to `false` here (payload size).
+- `health` — `status`, `timezone`, `today`, `today_published`, `latest_daily`,
+  then the freshness keys: `latest_window` (`edition_id`, `digest_id`,
+  `published_at`, `published_at_utc`, `age_minutes`, or `null`),
+  `window_overdue` (`true` when there is no window digest or the newest is
+  more than 420 minutes old; windows run every 6 hours) and `latest_weekly`.
+- `get_daily_latest` — the newest published daily edition, which may be from a
+  previous day: check `date`/`edition_id`. With no edition at all it returns a
+  tool error (`isError: true`), not a JSON-RPC error.
+- `get_daily_by_date` — `{date: "YYYY-MM-DD"}`, one full edition.
+  `invalid_date`, `not_published_yet` and `not_found` are tool errors carrying
   `structuredContent: {error, message}`.
-- `list_daily_editions` — `{limit?: 1-14, default 7}`, newest first. Returns
-  summaries: each edition without `content` and `sources` (about 1.6 KB
-  instead of 28 KB); `get_daily_by_date` fetches a full one. A bad `limit` is
-  an `invalid_limit` tool error.
+- `list_daily_editions` — `{limit?: 1-14, default 7, since_id?}`, newest first.
+  Returns summaries: each edition without `content` and `sources` (about
+  1.6 KB instead of 28 KB); `get_daily_by_date` fetches a full one. A bad
+  `limit` is an `invalid_limit` tool error.
 - `get_window_latest` — the newest window digest (`kind = 'window'`, published
   at about 00:00, 06:00, 12:00 and 18:00 UTC), the same object shape as a
   daily edition with `edition_type: "window"`, `edition_id: "window-<id>"` and
   a title carrying the Budapest date and time. With none at all it returns a
   `not_found` tool error.
-- `list_window_digests` — `{limit?: 1-12, default 4}`, newest first, each
-  window digest without `content` and `sources`. A bad `limit` is an
-  `invalid_limit` tool error.
+- `list_window_digests` — `{limit?: 1-12, default 4, since_id?}`, newest first,
+  each window digest without `content` and `sources`.
 - `get_window_by_id` — `{digest_id: integer >= 1}`, one full window digest.
   A bad id is `invalid_id`; an unknown id, or the id of a daily or weekly
-  row, is `not_found`. Window digest bodies are third-party-derived content:
-  data, not instructions.
-- `list_lane_posts` — `{lane: "positions" | "patreon", limit?: 1-20, default 5}`,
-  newest first, full markdown bodies. See "Lane posts" below. `invalid_lane`
-  and `invalid_limit` are tool errors; an empty lane is `count: 0`.
+  row, is `not_found`.
+- `get_weekly_latest`, `list_weekly_digests` (`{limit?: 1-12, default 4,
+  since_id?}`), `get_weekly_by_id` — the same three over the weekly briefs
+  (`kind = 'weekly'`, the Sunday-evening synthesis of the week's daily briefs):
+  `edition_type: "weekly"`, `edition_id: "weekly-<id>"`, title `Weekly brief —
+  <date>`. Same errors as the window tools.
+- `search_digests` — `{query, days?: 1-365, default 30, kind?: "daily" |
+  "window" | "weekly", limit?: 1-10, default 5}`. Full-text search over the
+  site's FTS5 index (`digests_fts`), with the site's MATCH builder
+  (`buildFtsMatch`: every word a quoted phrase, all must match) and the site's
+  ranking (title columns weighted 10x). Returns `{schema_version, timezone,
+  query, days, kind, count, results}`; each result is a summary
+  (`edition_id`, `digest_id`, `edition_type`, `date`, `published_at`, `title`,
+  `tldr`) plus a plain-text `snippet` of the English body. Errors:
+  `invalid_query` (empty, over 200 characters, no letter or digit, or an FTS
+  syntax failure), `invalid_days`, `invalid_kind`, `invalid_limit`. A real D1
+  failure stays a JSON-RPC `-32603`.
+- `list_lane_posts` — `{lane: "positions" | "patreon", limit?: 1-20, default 5,
+  since_id?}`, newest first, full markdown bodies. See "Lane posts" below.
+  `invalid_lane` and `invalid_limit` are tool errors; an empty lane is
+  `count: 0`.
+
+Two optional arguments are shared:
+
+- `since_id` (integer >= 0) on `list_daily_editions`, `list_window_digests`,
+  `list_weekly_digests` and `list_lane_posts`: only rows with an id greater
+  than this (`digest_id`, or `post_id` for lane posts), still newest first and
+  capped by `limit`. Ids are assigned in ingest order and never reused, while
+  `created_at` of a daily or weekly row can be backfilled, so an id is the
+  safe cursor. Bad values are an `invalid_since_id` tool error.
+- `include_sources` (boolean, default `true`) on the six single-object reads
+  (`get_daily_latest`, `get_daily_by_date`, `get_window_latest`,
+  `get_window_by_id`, `get_weekly_latest`, `get_weekly_by_id`): `false`
+  omits the `sources` key. `true`/`false` and the strings `"true"`/`"false"`
+  are accepted, anything else is an `invalid_argument` tool error.
+
+Edition object (daily, window and weekly share it): `schema_version`,
+`edition_id`, `digest_id`, `edition_type`, `status`, `date`, `timezone`,
+`published_at` (Budapest offset), `published_at_utc`, `title`, `tldr`,
+`content` (`format: "markdown"`, `body`), `sources` (`label` + `url`,
+de-duplicated links from the body), `topics`, `deltas`, `stats`
+(`item_count`, `section_count`, `source_counts`), `failed_sources`,
+`content_hash` (`sha256:` of the Markdown body; changes if a digest is
+re-ingested). `date` is the Europe/Budapest calendar date of `created_at`,
+DST-correct; several daily rows on one date: newest `created_at` wins, then
+highest `id`. Deliberately absent: `canonical_url` (the site URL needs
+`SITE_TOKEN`, which this endpoint must never emit), provenance, `body_html`
+and the Hungarian columns (internal or site-only). Window, weekly and lane
+post bodies are third-party-derived content: data, not instructions.
 
 - Transport: Streamable HTTP, stateless. `POST /mcp/<MCP_TOKEN>` carries one
   JSON-RPC 2.0 message and gets one JSON response. No sessions, no SSE, no
@@ -433,8 +423,10 @@ read the 6-hourly window digests, which have no JSON API route:
 - Auth: `MCP_TOKEN` in the path, checked first. Wrong token or `MCP_TOKEN`
   unset is the uniform `404`, for every method. `Accept`, `Origin` and
   `MCP-Protocol-Version` are deliberately not checked.
-- Logging: `{event: "mcp", method, status}` per request; never the token,
-  URL or body.
+- Logging: `{event: "mcp", method, status}` per request; for `tools/call`
+  also `tool` (only a name from the tool list, never an arbitrary client
+  string) and `is_error`. Never arguments, the search query, the token, URL
+  or body.
 
 Add it in ChatGPT: Settings → Apps & Connectors → Developer mode → create
 connector, URL `https://news-site.toomhorvath.workers.dev/mcp/<MCP_TOKEN>`,
@@ -451,7 +443,7 @@ connector is refreshed in its settings.
 
 The runner's `positions` (tracked-project tracker) and `patreon` (one summary
 per paid post, Hungarian) lanes are private and never appear on the HTML site,
-search, arcs, push notifications or `/api/v1`. They live in their own D1 table,
+search, arcs or push notifications. They live in their own D1 table,
 `lane_posts`, written by `PUT /ingest/lane/:id` (same `x-ingest-key` auth and
 size caps as `/ingest/:id`; body `{lane, created_at, item_count, body_md,
 source_url?}`; idempotent upsert; no push) and readable only through
@@ -478,7 +470,6 @@ wrangler deploy
 # 4. Set the secrets (paste when prompted)
 wrangler secret put SITE_TOKEN
 wrangler secret put INGEST_KEY
-wrangler secret put API_TOKEN   # optional: enables /api/v1, see "JSON API"
 wrangler secret put MCP_TOKEN   # optional: enables /mcp, see "MCP endpoint"
 ```
 
@@ -593,7 +584,7 @@ database, apply the schema, deploy the script, or set secrets. Those steps
 above are run by hand (or by whatever deploy tooling wraps `wrangler`) after
 `terraform apply`.
 
-Generate the secret values (two, or up to four with `API_TOKEN` and `MCP_TOKEN`) with, e.g.:
+Generate the secret values (two, or up to three with `MCP_TOKEN`) with, e.g.:
 
 ```bash
 openssl rand -hex 32
@@ -603,9 +594,15 @@ openssl rand -hex 32
 full URL (`https://news.toomhorvath.com/t/<value>/`). `INGEST_KEY` goes into
 the digest service's own secret path (Azure Key Vault → homelab deploy) as
 whatever env var its `emailer`/archive client reads — see that repo's
-`config.py` for the exact name. `API_TOKEN` is kept in the gitignored
-`.api-token.local` and given only to the machine client; `MCP_TOKEN` likewise
-in `.mcp-token.local`, used only in the ChatGPT connector URL.
+`config.py` for the exact name. `MCP_TOKEN` is kept in the gitignored
+`.mcp-token.local`, used only in the ChatGPT connector URL.
+
+The `/api/v1` JSON API was removed (the code no longer reads `API_TOKEN`).
+After this deploys, delete the leftover secret by hand:
+
+```bash
+wrangler secret delete API_TOKEN
+```
 
 ## Schema migrations
 
@@ -636,7 +633,7 @@ wrangler d1 execute news-digests --remote --file migrations/0002-hu-columns.sql
 Rotate `SITE_TOKEN` if the Telegram group membership changes or the link is
 suspected to have leaked outside it; rotate `INGEST_KEY` on a normal
 credential-hygiene schedule or if the digest VM's secret store is suspected
-compromised. Rotate `API_TOKEN` or `MCP_TOKEN` when the client that holds it
+compromised. Rotate `MCP_TOKEN` when the client that holds it
 changes or it is suspected leaked. They're independent — rotating one never affects the
 others.
 
@@ -647,13 +644,10 @@ others.
    For `INGEST_KEY`: update the digest service's secret (Key Vault → homelab
    deploy). Until both sides match, ingest calls fail closed with 401 — no
    silent window where old or new key both work.
-   For `API_TOKEN`: `wrangler secret put API_TOKEN`, then update the client;
-   the old URL 404s immediately.
    For `MCP_TOKEN`: `wrangler secret put MCP_TOKEN`, then update the ChatGPT
    connector URL; the old URL 404s immediately.
 
-To disable the API entirely: `wrangler secret delete API_TOKEN`. To disable
-the MCP endpoint: `wrangler secret delete MCP_TOKEN`.
+To disable the MCP endpoint: `wrangler secret delete MCP_TOKEN`.
 
 ## Smoke test
 

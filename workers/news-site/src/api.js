@@ -1,15 +1,10 @@
-// Read-only JSON API over the daily editions: /api/v1/:token/...
-// Also the window-digest reads (kind = 'window') behind the MCP window tools;
-// those have no /api/v1 route.
-//
-// Auth is API_TOKEN in the path (see apiTokenMatches). A wrong or missing
-// token returns the site's uniform notFound(), so the API's existence is not
-// revealed. An edition's `date` is the Europe/Budapest calendar date of its
-// created_at; storage and range comparisons stay UTC text, like every other
-// created_at query in this Worker.
+// Shared read functions behind the MCP tools (src/mcp.js): the digest reads
+// for every `digests.kind` ('daily', 'window', 'weekly'), the edition object
+// they all return, and the health document. There is no HTTP route here; the
+// MCP server is the only caller. An edition's `date` is the Europe/Budapest
+// calendar date of its created_at; storage and range comparisons stay UTC
+// text, like every other created_at query in this Worker.
 
-import { apiTokenMatches } from "./auth.js";
-import { notFound } from "./http.js";
 import { TIMEZONE } from "./config.js";
 import { budapestDateParts, budapestOffsetMinutes } from "./dates.js";
 
@@ -18,6 +13,10 @@ export const DEFAULT_LIMIT = 7;
 export const MAX_LIMIT = 14;
 export const WINDOW_DEFAULT_LIMIT = 4;
 export const WINDOW_MAX_LIMIT = 12;
+export const WEEKLY_DEFAULT_LIMIT = 4;
+export const WEEKLY_MAX_LIMIT = 12;
+// Windows run every 6 hours; 7 hours leaves room for one slow run.
+const WINDOW_OVERDUE_MINUTES = 420;
 const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Never select provenance (internal), body_html or the *_hu columns.
@@ -31,24 +30,6 @@ export const API_HEADERS = {
   "x-robots-tag": "noindex, nofollow",
   "x-content-type-options": "nosniff",
 };
-
-function apiJson(body, status = 200, extra = {}) {
-  return new Response(JSON.stringify(body), { status, headers: { ...API_HEADERS, ...extra } });
-}
-
-function apiError(status, code, message, extra) {
-  return apiJson({ schema_version: SCHEMA_VERSION, error: { code, message } }, status, extra);
-}
-
-const notPublishedYet = () =>
-  apiError(404, "not_published_yet", "This edition has not been published yet.", {
-    "retry-after": "3600",
-  });
-
-// One line per handled request; deliberately never the token, URL or headers.
-function logApi(route, status, extra = {}) {
-  console.log(JSON.stringify({ event: "api", route, status, ...extra }));
-}
 
 const pad = (n) => String(n).padStart(2, "0");
 export const ymdString = ({ y, m, d }) => `${y}-${pad(m)}-${pad(d)}`;
@@ -100,18 +81,41 @@ function arrayOfObjects(text, keys) {
   return parsed.filter((x) => x && typeof x === "object").map((x) => pick(x, keys));
 }
 
-// Daily editions and the 6-hourly window digests share one object shape; only
-// the id, type and title differ. The daily output must stay byte-identical.
-async function buildEdition(row, type = "daily") {
+// What identifies a digest row: its id string, Budapest date and title. Shared
+// by the full edition object and the search summaries so the two cannot drift.
+function digestHead(row, type) {
   const created = new Date(row.created_at);
   const date = ymdString(budapestDateParts(created));
-  const isWindow = type === "window";
+  if (type === "window") {
+    return {
+      created,
+      date,
+      edition_id: `window-${row.id}`,
+      title: `Window digest — ${budapestIso(created).slice(0, 16).replace("T", " ")}`,
+    };
+  }
+  if (type === "weekly") {
+    return {
+      created,
+      date,
+      edition_id: `weekly-${row.id}`,
+      title: `Weekly brief — ${date}`,
+    };
+  }
+  return { created, date, edition_id: `daily-${date}`, title: `Daily brief — ${date}` };
+}
+
+// Daily editions, 6-hourly window digests and weekly briefs share one object
+// shape; only the id, type and title differ. The daily and window output must
+// stay byte-identical.
+async function buildEdition(row, type = "daily") {
+  const { created, date, edition_id, title } = digestHead(row, type);
   const body = row.body_md ?? "";
   const sourceCounts = parseJson(row.source_counts, null);
   const failed = parseJson(row.failed_sources, []);
   return {
     schema_version: SCHEMA_VERSION,
-    edition_id: isWindow ? `window-${row.id}` : `daily-${date}`,
+    edition_id,
     digest_id: row.id,
     edition_type: type,
     status: "complete",
@@ -119,9 +123,7 @@ async function buildEdition(row, type = "daily") {
     timezone: TIMEZONE,
     published_at: budapestIso(created),
     published_at_utc: created.toISOString().slice(0, 19) + "Z",
-    title: isWindow
-      ? `Window digest — ${budapestIso(created).slice(0, 16).replace("T", " ")}`
-      : `Daily brief — ${date}`,
+    title,
     tldr: row.tldr,
     content: { format: "markdown", body },
     sources: extractSources(body),
@@ -180,27 +182,66 @@ async function dailyForDate({ y, m, d }, env) {
     .first();
 }
 
-function internalError(route, err) {
-  // The error text stays in the Worker log; the client gets nothing from it.
-  console.error(JSON.stringify({ event: "api_error", route, error: String(err?.message ?? err) }));
-  logApi(route, 500);
-  return apiError(500, "internal_error", "Internal error.");
+// ── kind-generic reads ──────────────────────────────────────────────────
+// `kind` is always a bound parameter, never part of the SQL text.
+
+// The newest digest of a kind as an edition object, or null when none exists.
+export async function latestDigest(env, kind) {
+  const row = await env.DB.prepare(
+    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = ?
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+  )
+    .bind(kind)
+    .first();
+  return row ? buildEdition(row, kind) : null;
 }
 
-// The newest daily edition object, or null when none exists. Shared by the
-// /api/v1 latest route and the MCP `get_daily_latest` tool (src/mcp.js).
-export async function latestDailyEdition(env) {
+// The newest `limit` digests of a kind (full objects), newest first. With
+// `sinceId`, only rows whose id is greater: ids follow ingest order and are
+// never reused, while created_at of a daily/weekly row can be backfilled.
+export async function listDigests(env, kind, limit, sinceId = null) {
+  const since = sinceId === null ? "" : " AND id > ?";
+  const { results } = await env.DB.prepare(
+    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = ?${since}
+       ORDER BY created_at DESC, id DESC LIMIT ?`,
+  )
+    .bind(...(sinceId === null ? [kind, limit] : [kind, sinceId, limit]))
+    .all();
+  return Promise.all((results ?? []).map((row) => buildEdition(row, kind)));
+}
+
+// Digests of a kind created after the digest `afterId` (compared in SQL, so
+// both created_at values keep the stored text format), newest first.
+export async function listDigestsCreatedAfter(env, kind, afterId, limit) {
+  const { results } = await env.DB.prepare(
+    `SELECT ${EDITION_COLUMNS} FROM digests
+       WHERE kind = ? AND created_at > (SELECT created_at FROM digests WHERE id = ?)
+       ORDER BY created_at DESC, id DESC LIMIT ?`,
+  )
+    .bind(kind, afterId, limit)
+    .all();
+  return Promise.all((results ?? []).map((row) => buildEdition(row, kind)));
+}
+
+// One digest by digests.id, or null. An id of another kind is not a match.
+export async function digestById(env, kind, id) {
   const row = await env.DB.prepare(
-    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = 'daily'
-         ORDER BY created_at DESC, id DESC LIMIT 1`,
-  ).first();
-  return row ? buildEdition(row) : null;
+    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = ? AND id = ?`,
+  )
+    .bind(kind, id)
+    .first();
+  return row ? buildEdition(row, kind) : null;
+}
+
+// The highest digests.id of any kind, or null on an empty table.
+export async function maxDigestId(env) {
+  const row = await env.DB.prepare("SELECT MAX(id) AS id FROM digests").first();
+  return row?.id ?? null;
 }
 
 // The daily edition for a Budapest calendar date: { edition } or
 // { error: "invalid_date" | "not_published_yet" | "not_found" }. Validates the
-// shape itself because the MCP `get_daily_by_date` input is free-form. Shared
-// by the /api/v1 date route and that tool (src/mcp.js).
+// shape itself because the MCP `get_daily_by_date` input is free-form.
 export async function dailyEditionForDate(env, dateStr) {
   const parts = DATE_SHAPE.test(dateStr) ? parseDateParam(dateStr) : null;
   if (!parts) return { error: "invalid_date" };
@@ -213,118 +254,96 @@ export async function dailyEditionForDate(env, dateStr) {
   return { edition: await buildEdition(row) };
 }
 
-// The newest `limit` daily editions (full objects), newest first. Shared by
-// the /api/v1 list route and the MCP `list_daily_editions` tool.
-export async function listDailyEditions(env, limit) {
+// ── search ──────────────────────────────────────────────────────────────
+
+// Full-text hits over the site's FTS5 index, ranked like the site's search
+// (title column weighted 10x). `match` is a buildFtsMatch string. Only the
+// English body is snippeted; the MATCH may still hit the Hungarian columns.
+// Never selects body_html or provenance. Throws on any D1 failure.
+export async function searchDigestRows(env, { match, sinceIso, kind, limit }) {
+  const byKind = kind ? " AND d.kind = ?" : "";
   const { results } = await env.DB.prepare(
-    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = 'daily'
-       ORDER BY created_at DESC, id DESC LIMIT ?`,
+    `SELECT d.id, d.created_at, d.kind, d.tldr,
+            snippet(digests_fts, 1, CHAR(1), CHAR(2), '…', 12) AS snip
+       FROM digests_fts
+       JOIN digests d ON d.id = digests_fts.rowid
+      WHERE digests_fts MATCH ? AND d.created_at >= ?${byKind}
+      ORDER BY bm25(digests_fts, 10.0, 1.0, 10.0, 1.0), d.id DESC
+      LIMIT ?`,
   )
-    .bind(limit)
+    .bind(...(kind ? [match, sinceIso, kind, limit] : [match, sinceIso, limit]))
     .all();
-  return Promise.all((results ?? []).map((row) => buildEdition(row)));
+  return results ?? [];
 }
 
-// The 6-hourly window digests (kind = 'window'), MCP-only: no /api/v1 route.
-// The newest window digest object, or null when none exists.
-export async function latestWindowDigest(env) {
-  const row = await env.DB.prepare(
-    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = 'window'
-         ORDER BY created_at DESC, id DESC LIMIT 1`,
-  ).first();
-  return row ? buildEdition(row, "window") : null;
+// A search hit as a summary: identity, tldr and a plain-text snippet (the
+// CHAR(1)/CHAR(2) highlight markers the site turns into <mark> are dropped).
+export function searchSummary(row) {
+  const { created, date, edition_id, title } = digestHead(row, row.kind);
+  return {
+    edition_id,
+    digest_id: row.id,
+    edition_type: row.kind,
+    date,
+    published_at: budapestIso(created),
+    title,
+    tldr: row.tldr,
+    snippet: (row.snip ?? "").replace(/[\u0001\u0002]/g, ""),
+  };
 }
 
-// The newest `limit` window digests (full objects), newest first.
-export async function listWindowDigests(env, limit) {
-  const { results } = await env.DB.prepare(
-    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = 'window'
-       ORDER BY created_at DESC, id DESC LIMIT ?`,
-  )
-    .bind(limit)
-    .all();
-  return Promise.all((results ?? []).map((row) => buildEdition(row, "window")));
-}
+// ── health ──────────────────────────────────────────────────────────────
 
-// One window digest by digests.id, or null. A daily/weekly id is not a match.
-export async function windowDigestById(env, id) {
-  const row = await env.DB.prepare(
-    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = 'window' AND id = ?`,
-  )
-    .bind(id)
-    .first();
-  return row ? buildEdition(row, "window") : null;
-}
-
-export async function handleDailyApi(env, token, which, url) {
-  if (!(await apiTokenMatches(env, token))) return notFound();
-
-  const route = which === "latest" ? "daily_latest" : which ? "daily_date" : "daily_list";
-  try {
-    if (which === "latest") {
-      const edition = await latestDailyEdition(env);
-      if (!edition) {
-        logApi(route, 404);
-        return apiError(404, "not_found", "No daily edition exists.");
-      }
-      logApi(route, 200, { digest_id: edition.digest_id, date: edition.date });
-      return apiJson(edition);
-    }
-
-    if (which) {
-      const { edition, error } = await dailyEditionForDate(env, which);
-      if (error === "invalid_date") {
-        logApi(route, 400);
-        return apiError(400, "invalid_date", "Date must be a real calendar date, YYYY-MM-DD.");
-      }
-      if (error) {
-        logApi(route, 404, { date: which });
-        return error === "not_published_yet"
-          ? notPublishedYet()
-          : apiError(404, "not_found", "No daily edition exists for this date.");
-      }
-      logApi(route, 200, { digest_id: edition.digest_id, date: edition.date });
-      return apiJson(edition);
-    }
-
-    const raw = url.searchParams.get("limit");
-    let limit = DEFAULT_LIMIT;
-    if (raw !== null) {
-      limit = /^\d+$/.test(raw) ? Number(raw) : NaN;
-      if (!(limit >= 1 && limit <= MAX_LIMIT)) {
-        logApi(route, 400);
-        return apiError(400, "invalid_limit", `limit must be an integer from 1 to ${MAX_LIMIT}.`);
-      }
-    }
-    const editions = await listDailyEditions(env, limit);
-    logApi(route, 200, { count: editions.length });
-    return apiJson({
-      schema_version: SCHEMA_VERSION,
-      timezone: TIMEZONE,
-      count: editions.length,
-      editions,
-    });
-  } catch (err) {
-    return internalError(route, err);
-  }
-}
-
-// The health document, shared by the /api/v1 route and the MCP `health` tool
-// (src/mcp.js) so the two can never drift apart.
-export async function healthPayload(env) {
-  const row = await env.DB.prepare(
-    `SELECT id, created_at FROM digests WHERE kind = 'daily'
+async function newestMeta(env, kind) {
+  return env.DB.prepare(
+    `SELECT id, created_at FROM digests WHERE kind = ?
        ORDER BY created_at DESC, id DESC LIMIT 1`,
-  ).first();
+  )
+    .bind(kind)
+    .first();
+}
+
+// The health document, behind the MCP `health` tool and reused whole by
+// `get_briefing`. The first keys are the original daily-only document; the
+// window and weekly freshness keys are appended after them.
+export async function healthPayload(env) {
+  const [daily, windowRow, weekly] = await Promise.all(
+    ["daily", "window", "weekly"].map((kind) => newestMeta(env, kind)),
+  );
+  const now = new Date();
   const today = todayYmd();
   let latest = null;
-  if (row) {
-    const created = new Date(row.created_at);
+  if (daily) {
+    const created = new Date(daily.created_at);
     const date = ymdString(budapestDateParts(created));
     latest = {
       edition_id: `daily-${date}`,
-      digest_id: row.id,
+      digest_id: daily.id,
       date,
+      published_at: budapestIso(created),
+    };
+  }
+  let latestWindow = null;
+  let overdue = true;
+  if (windowRow) {
+    const created = new Date(windowRow.created_at);
+    const ageMinutes = Math.max(0, Math.floor((now.getTime() - created.getTime()) / 60000));
+    latestWindow = {
+      edition_id: `window-${windowRow.id}`,
+      digest_id: windowRow.id,
+      published_at: budapestIso(created),
+      published_at_utc: created.toISOString().slice(0, 19) + "Z",
+      age_minutes: ageMinutes,
+    };
+    overdue = ageMinutes > WINDOW_OVERDUE_MINUTES;
+  }
+  let latestWeekly = null;
+  if (weekly) {
+    const created = new Date(weekly.created_at);
+    latestWeekly = {
+      edition_id: `weekly-${weekly.id}`,
+      digest_id: weekly.id,
+      date: ymdString(budapestDateParts(created)),
       published_at: budapestIso(created),
     };
   }
@@ -335,16 +354,8 @@ export async function healthPayload(env) {
     today,
     today_published: latest?.date === today,
     latest_daily: latest,
+    latest_window: latestWindow,
+    window_overdue: overdue,
+    latest_weekly: latestWeekly,
   };
-}
-
-export async function handleApiHealth(env, token) {
-  if (!(await apiTokenMatches(env, token))) return notFound();
-  try {
-    const payload = await healthPayload(env);
-    logApi("health", 200);
-    return apiJson(payload);
-  } catch (err) {
-    return internalError("health", err);
-  }
 }

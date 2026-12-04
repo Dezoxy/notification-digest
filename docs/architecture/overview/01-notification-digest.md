@@ -26,8 +26,11 @@ on the owner's request, through a read-only connector
 ([ADR 13](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md)),
 and, since 2026-12-02, the `positions` and `patreon` lanes as well
 ([ADR 15](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)).
-The 6-hourly window digests are to follow through the same connector
-([ADR 16](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0016-serve-the-window-digests-through-the-mcp-connector.md)), once deployed.
+The 6-hourly window digests follow through the same connector
+([ADR 16](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0016-serve-the-window-digests-through-the-mcp-connector.md)),
+and ADR 18 adds the weekly briefs, a one-call briefing and full-text search
+([ADR 18](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0018-extend-the-mcp-connector-and-remove-the-json-api.md);
+decided 2026-12-04, not yet deployed). ADR 18 also removes the unused JSON API.
 Collection is always outbound: nothing the system runs accepts an inbound
 connection from a source.
 

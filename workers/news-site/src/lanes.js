@@ -1,7 +1,7 @@
 // Lane posts: the `positions` and `patreon` lanes of the digest runner.
 //
 // They live in their OWN table, lane_posts, and this is the only module that
-// names it: no site, search, arc, push or /api/v1 query selects from it, so
+// names it: no site, search, arc or push query selects from it, so
 // those lanes cannot reach the HTML site by construction (test/lanes.test.mjs
 // greps the sources to keep it that way). Written by PUT /ingest/lane/:id,
 // read only by the MCP `list_lane_posts` tool.
@@ -113,12 +113,14 @@ export function validateLanePayload(payload) {
 // ── MCP read ────────────────────────────────────────────────────────────
 
 // Newest first. `limit` is already validated by the caller (1..LANE_MAX_LIMIT).
-export async function listLanePosts(env, lane, limit) {
+// With `sinceId`, only posts whose id is greater (ids follow ingest order).
+export async function listLanePosts(env, lane, limit, sinceId = null) {
+  const since = sinceId === null ? "" : " AND id > ?";
   const { results } = await env.DB.prepare(
     `SELECT id, lane, created_at, item_count, body_md, source_url FROM lane_posts
-     WHERE lane = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+     WHERE lane = ?${since} ORDER BY created_at DESC, id DESC LIMIT ?`,
   )
-    .bind(lane, limit)
+    .bind(...(sinceId === null ? [lane, limit] : [lane, sinceId, limit]))
     .all();
   return results.map((row) => {
     const created = new Date(row.created_at);
@@ -133,6 +135,12 @@ export async function listLanePosts(env, lane, limit) {
       content: { format: "markdown", body: row.body_md },
     };
   });
+}
+
+// The highest lane post id across both lanes, or null when there are none.
+export async function maxLanePostId(env) {
+  const row = await env.DB.prepare("SELECT MAX(id) AS id FROM lane_posts").first();
+  return row?.id ?? null;
 }
 
 export function lanePostsPayload(lane, posts) {

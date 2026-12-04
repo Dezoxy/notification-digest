@@ -33,7 +33,7 @@ and "Cloudflare edge (internet-facing)".
         | (4) publish: outbound HTTPS, shared-secret ingest
         v
   ============ Cloudflare edge boundary ==============================
-  News Site (Worker)  <-- (5) reader, JSON API and MCP traffic,
+  News Site (Worker)  <-- (5) reader and MCP traffic,
         |                  capability-token auth (ChatGPT reads via MCP)
         |
         v
@@ -52,7 +52,7 @@ digest data — see "Delivery tooling" below.
 | 2 | Digest Runner ↔ State Database | Within the subscription, between the job and the runtime storage account | Collected items, cursors, digests, delivery flags, the live X cookie jar, as immutable state generations (a bundle, or a snapshot of content-addressed chunks) restored to the job's local disk and checkpointed back | The runner's user-assigned managed identity holds Blob Data Contributor on the runtime container only; shared-key access is disabled, so no key opens the account. An exclusive Blob lease on the manifest admits one run at a time, and a run that cannot prove it still holds the lease is killed. `state.db` itself is opened on the job's local disk, never over a network share |
 | 3 | Digest Runner → internet (summarization/delivery) | Outbound only, from the job | The window's collected text, sent to `codex exec` and so to OpenAI, under the owner's ChatGPT account and its data controls; not pinned to the EU. There is no fallback provider and no Entra token exchange ([ADR 17](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md)). The rendered digest, sent to the News Site, Telegram, and (if enabled) SMTP | TLS on every leg. The model call authenticates with the Codex login restored from Key Vault, and the control at this boundary is the agent lockdown: the prompt holds scraped text, so `codex exec` runs read-only in an empty directory with its shell and other tools disabled and receives only `PATH`, `HOME` and `CODEX_HOME`. `SITE_INGEST_KEY` / `TELEGRAM_NOTIFY_BOT_TOKEN` / SMTP credentials authenticate the Runner to each destination |
 | 4 | Digest Runner → News Site | Outbound only, from the job | One digest per `PUT /ingest/:id` call: `tldr`, `body_html`/`body_md` (pre-sanitized), counts, optional Hungarian fields, topics, deltas, provenance, arc-context primers. When `CONNECTOR_LANES` is set, also one `positions` or `patreon` post per `PUT /ingest/lane/<digest_id>` call, stored in a separate table ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)) | `x-ingest-key` header, hash-then-`timingSafeEqual` compare, fails closed if unset. The News Site has no corresponding path back into the subscription or `state.db` |
-| 5 | Public internet ↔ News Site | Inbound to Cloudflare, outbound response | Three surfaces, each behind its own path token: reader HTTP requests and rendered HTML pages (`/t/<SITE_TOKEN>/…`); a read-only JSON API for daily editions (`/api/v1/<API_TOKEN>/…`), currently without a consumer; and a read-only MCP endpoint (`POST /mcp/<MCP_TOKEN>`), which the owner's ChatGPT reaches on the workers.dev hostname so the zone's bot challenges and path-logging firewall events do not apply ([ADR 13](../decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md)). Daily-edition content therefore also reaches OpenAI, on request, and, since 2026-12-02, so do the `positions` and `patreon` lane posts, through a fifth tool, `list_lane_posts` ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)). The 6-hour window digests join them through three more tools once [ADR 16](../decisions/0016-serve-the-window-digests-through-the-mcp-connector.md) is deployed | A capability token in the URL path on each surface; a wrong token 404s indistinguishably from any other unknown path, for every method. `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow` on every HTML response (`workers/news-site/README.md`, "Trust model", "JSON API" and "MCP endpoint"). The MCP tools only read; logs carry method and status, never the token |
+| 5 | Public internet ↔ News Site | Inbound to Cloudflare, outbound response | Two surfaces, each behind its own path token: reader HTTP requests and rendered HTML pages (`/t/<SITE_TOKEN>/…`); and a read-only MCP endpoint (`POST /mcp/<MCP_TOKEN>`), which the owner's ChatGPT reaches on the workers.dev hostname so the zone's bot challenges and path-logging firewall events do not apply ([ADR 13](../decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md)). Daily-edition content therefore also reaches OpenAI, on request, and, since 2026-12-02, so do the `positions` and `patreon` lane posts, through a fifth tool, `list_lane_posts` ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)). The 6-hour window digests join them through three more tools ([ADR 16](../decisions/0016-serve-the-window-digests-through-the-mcp-connector.md)). [ADR 18](../decisions/0018-extend-the-mcp-connector-and-remove-the-json-api.md) adds the weekly briefs and full-text search (decided 2026-12-04, not yet deployed) and removes the JSON API that was a third surface | A capability token in the URL path on each surface; a wrong token 404s indistinguishably from any other unknown path, for every method. `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow` on every HTML response (`workers/news-site/README.md`, "Trust model" and "MCP endpoint"). The MCP tools only read; logs carry method and status, and with ADR 18 the tool name and whether it failed, never the arguments, the query, the token or the URL |
 | 6 | News Site ↔ Site Database (D1) | Local to Cloudflare's platform | Digest rows, arc-context primers, push subscriptions, lane posts (read only by the MCP `list_lane_posts` tool) | Cloudflare D1 binding; no external access path. D1 is a disposable rendering copy — `state.db` in Azure Blob Storage is the system of record ([`../data/data-architecture.md`](../data/data-architecture.md)) |
 
 ### What never crosses a boundary
@@ -86,8 +86,13 @@ digest data — see "Delivery tooling" below.
   the paid-post summaries; `CONNECTOR_LANES` has enabled them since 2026-12-02.
   [ADR 16](../decisions/0016-serve-the-window-digests-through-the-mcp-connector.md)
   adds every 6-hour window digest to what the token opens (deployed 2026-12-04).
+  [ADR 18](../decisions/0018-extend-the-mcp-connector-and-remove-the-json-api.md)
+  adds the weekly briefs and full-text search over every digest to what the
+  token opens (decided 2026-12-04, not yet deployed).
   Rotation is the only cut-off. `API_TOKEN` also appeared once in a Cloudflare
-  firewall-log request path on the custom domain; its rotation is pending.
+  firewall-log request path on the custom domain. ADR 18 removes the JSON API
+  that used it, so the rotation is superseded; the leftover secret is deleted
+  by hand after the deploy, which has not been done.
 - **The Polymarket proxy is internet-reachable.** The Worker answers on
   workers.dev and is guarded by a shared key, a hardcoded upstream, GET only and
   a path allowlist. The Reddit Worker and homelab proxy are gone
@@ -121,8 +126,8 @@ digest data — see "Delivery tooling" below.
 - No component outside the Digest Runner and the State Database reads
   `state.db` directly; every other consumer of digest content goes through
   the News Site, Telegram, or e-mail.
-- The News Site's four secrets (`SITE_TOKEN`, `INGEST_KEY`, `API_TOKEN`,
-  `MCP_TOKEN`) stay independent: compromising a reader-facing token must never
+- The News Site's three secrets (`SITE_TOKEN`, `INGEST_KEY`, `MCP_TOKEN`)
+  stay independent: compromising a reader-facing token must never
   grant ingest write access or another surface, and vice versa.
 - Support for a new collection source only ever adds an outbound
   relationship from the Digest Runner; it must never require ingress on the

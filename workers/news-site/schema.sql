@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS push_sent (
 
 -- lane_posts: the runner's `positions` (tracked-project tracker) and
 -- `patreon` (one summary per paid post) lanes. A SEPARATE table on purpose:
--- every site, search, arc, push and /api/v1 query reads `digests` only, so
+-- every site, search, arc and push query reads `digests` only, so
 -- these private lanes cannot appear on the HTML site by construction; only
 -- the MCP tool list_lane_posts (src/lanes.js) selects from here. Written by
 -- PUT /ingest/lane/:id (idempotent upsert). `id` is the runner's digest id

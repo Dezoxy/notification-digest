@@ -36,7 +36,7 @@ smtpRelay = softwareSystem "SMTP Relay" "Accepts the digest as e-mail. Implement
 // ChatGPT is a reader, not a delivery channel: it calls the News Site's MCP
 // endpoint when the owner asks (ADR 13). Nothing in a run sends to it, so it
 // sits beside the site, not beside Telegram and SMTP.
-chatgpt = softwareSystem "ChatGPT" "The owner's AI assistant. Reads daily editions, 6-hour window digests and the positions and patreon lanes through a custom MCP connector, on request. Operated by OpenAI." "External"
+chatgpt = softwareSystem "ChatGPT" "The owner's AI assistant. Reads and searches the digests and reads the positions and patreon lanes through a custom MCP connector, on request. Operated by OpenAI." "External"
 
 // ── Delivery tooling (how a change reaches the jobs, not part of a run) ──────
 githubActions = softwareSystem "GitHub Actions" "Tests each merge, releases and publishes the runtime image, and applies the Azure deployment." "External"

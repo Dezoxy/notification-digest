@@ -132,6 +132,16 @@ lines and no label overlaps anything new, so the `Context`, `Landscape`,
 `ProductionDeployment` rows keep their recorded flaws, which this change does
 not touch.
 
+On 2026-12-04 (ADR 18) the descriptions of ChatGPT and of the News Site changed
+again: ChatGPT also searches the digests, and the JSON API is gone from the
+News Site's description. No element or relationship was added or moved, and
+both descriptions are shorter than before. The views were exported the same day
+and looked at: `Context` whole at about 0.8 scale, the ChatGPT box of
+`Containers` cropped at full export resolution, and `Containers`, `Landscape`
+and `Security` whole at about half scale. The ChatGPT description fits its box
+in five lines and the News Site description in four, and neither overlaps
+anything. Half scale is not reading size, so no register row is upgraded.
+
 ADR 17 (accepted 2026-12-03, merged after that check) turned the external system
 Claude into Codex, took the Claude API retry and Microsoft Entra ID out of the
 model, and gave the runner a second arrow to Key Vault for the Codex login.
@@ -158,11 +168,12 @@ row is upgraded.
 | 10 | [Route blocked collectors through egress proxies on Cloudflare Workers](decisions/0010-route-blocked-collectors-through-egress-proxies.md) | Accepted for Polymarket; Reddit part superseded by ADR 11, then ADR 12 (Worker path failed 2026-10-22) |
 | 11 | [Move Reddit to a homelab proxy behind Cloudflare Access](decisions/0011-move-reddit-to-a-homelab-proxy.md) | Superseded by ADR 12 (accepted 2026-10-22; built, then its premise was disproved on 2026-10-23) |
 | 12 | [Retire Reddit collection](decisions/0012-retire-reddit-collection.md) | Accepted 2026-10-23; code removal and operator teardown follow |
-| 13 | [Serve the digest to ChatGPT through an MCP connector](decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md) | Accepted 2026-11-22; connector live, scheduled-task use unverified; amended by ADRs 15 and 16 |
+| 13 | [Serve the digest to ChatGPT through an MCP connector](decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md) | Accepted 2026-11-22; connector live, scheduled-task use unverified; amended by ADRs 15, 16 and 18 (the JSON API it left deployed is removed) |
 | 14 | [Checkpoint changed chunks instead of full bundles](decisions/0014-checkpoint-changed-chunks-instead-of-full-bundles.md) | Accepted 2026-11-26; released with the default (`bundle`), switching to `objects` is a separate infra change |
 | 15 | [Serve the positions and patreon lanes through the MCP connector](decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md) | Accepted 2026-12-02; live, positions lane observed, patreon lane and ChatGPT read not yet observed |
-| 16 | [Serve the window digests through the MCP connector](decisions/0016-serve-the-window-digests-through-the-mcp-connector.md) | Accepted 2026-12-04; amends ADR 13; deployed 2026-12-04, no ChatGPT call to the new tools observed yet |
+| 16 | [Serve the window digests through the MCP connector](decisions/0016-serve-the-window-digests-through-the-mcp-connector.md) | Accepted 2026-12-04; amends ADR 13; deployed 2026-12-04, no ChatGPT call to the new tools observed yet; amended by ADR 18 |
 | 17 | [Summarize with Codex on the ChatGPT subscription login](decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md) | Accepted 2026-12-03; implemented, not deployed yet, no digest summarized by Codex |
+| 18 | [Extend the MCP connector and remove the JSON API](decisions/0018-extend-the-mcp-connector-and-remove-the-json-api.md) | Accepted 2026-12-04; amends ADRs 13 and 16; not merged or deployed, no ChatGPT call to the new tools observed, scheduled-task use unverified |
 
 New ADRs use [the template](templates/adr.md) and keep the `NNNN-short-title.md`
 numbering without gaps.

@@ -22,13 +22,14 @@ test("GET /robots.txt serves ROBOTS_TXT as text/plain", async () => {
   assert.equal(await res.text(), ROBOTS_TXT);
 });
 
-test("robots.txt groups: ChatGPT-User only /api/v1/, everyone else disallowed", () => {
+test("robots.txt groups: every agent is disallowed from everything", () => {
   const g = groups(ROBOTS_TXT);
   assert.deepEqual(Object.keys(g).sort(), ["*", "ChatGPT-User", "OAI-SearchBot"]);
-  assert.deepEqual(g["ChatGPT-User"], ["Allow: /api/v1/", "Disallow: /"]);
+  assert.deepEqual(g["ChatGPT-User"], ["Disallow: /"]);
   assert.deepEqual(g["OAI-SearchBot"], ["Disallow: /"]);
   assert.deepEqual(g["*"], ["Disallow: /"]);
-  assert.ok(!g["*"].some((l) => l.startsWith("Allow")));
+  assert.ok(!ROBOTS_TXT.includes("Allow"));
+  assert.ok(!ROBOTS_TXT.includes("/api/"));
 });
 
 test("non-GET /robots.txt falls through to the uniform 404", async () => {
