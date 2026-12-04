@@ -74,6 +74,7 @@ and it is the normal, designed behavior described above, not an exception path.
 - Any historical count of missed or duplicate runs. The Azure schedules have run
   only since 2026-10-08, so the history is short.
 - The earlier Claude API fallback never served a real digest; it is overtaken
-  by [ADR 17](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md), which has no fallback at all. No scheduled
-  digest has been summarized by Codex on the Azure jobs, so the rows above
-  describe designed, not observed, behavior.
+  by [ADR 17](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md), which has no fallback at all. Scheduled
+  digests have been summarized by Codex on the Azure jobs since 2026-12-04, but
+  no model call has failed there yet, so the failure rows above describe
+  designed, not observed, behavior.

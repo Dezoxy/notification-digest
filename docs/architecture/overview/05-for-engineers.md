@@ -109,8 +109,9 @@ Eighteen ADRs, each naming its trade-off:
   ChatGPT subscription, with the login kept in Key Vault and written back under
   the state lease. It supersedes ADR 9 and replaces the primary call of ADR 2.
   There is no fallback provider, trading resilience to a usage limit or an
-  expired login for no stored API key and no metered path. Applied by hand,
-  not yet observed on the Azure jobs.
+  expired login for no stored API key and no metered path. Applied by hand on
+  2026-12-04; that day's `daytime` and `evening` digests were summarized by
+  Codex. A stored login refresh is not yet observed.
 - **ADR 18** (2026-12-04) grows the connector to thirteen read-only tools: the
   weekly briefs, `get_briefing` (one call for what is new, with a `since_id`
   cursor) and full-text search over the existing index. It keeps every existing

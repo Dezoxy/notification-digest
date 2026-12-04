@@ -121,9 +121,10 @@ Secrets in play, by where they end up:
   billing control, because no key can move a call to paid API billing, and
   Terraform rejects `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`,
   `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` as secret names. Errors and
-  logs never carry CLI output. Not yet observed: a scheduled digest on the
-  Azure jobs, and the Key Vault round trip against the real vault (tested with
-  a fake vault only). Decision: [ADR 17](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md).
+  logs never carry CLI output. Observed since 2026-12-04: scheduled digests on
+  the Azure jobs, and the restore of the login from the real vault. Not yet
+  observed: a refreshed login stored back (tested with a fake vault only).
+  Decision: [ADR 17](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md).
 
 At rest, one secret persists as a plain file rather than only living in
 process memory: the X cookie jar. The collector rewrites it as the session

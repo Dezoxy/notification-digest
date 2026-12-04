@@ -111,9 +111,10 @@ that no cap is enforced in code; and the lack of a fallback provider
 monthly budget alert on the resource group notifies the owner and stops
 nothing (RISK-013). Hosting on Azure also adds three things that are designed
 but not yet proven in practice: a restore from the backup account (RISK-010),
-the Codex login round trip against the real vault and a real refusal or usage
-limit from the CLI (RISK-017, RISK-018; nothing has been summarized by Codex
-on the Azure jobs yet), and two overlapping executions contending for the one
-state lease that keeps them apart (RISK-009). Not marked accepted: RISK-005 (a
-model refusal, which now fails the window) and RISK-007, above. See
+a refreshed Codex login stored back to the real vault and a real refusal or
+usage limit from the CLI (RISK-017, RISK-018; digests have been summarized by
+Codex on the Azure jobs since 2026-12-04), and two overlapping executions
+contending for the one state lease that keeps them apart (RISK-009). Not
+marked accepted: RISK-005 (a model refusal, which now fails the window) and
+RISK-007, above. See
 **Architecture Risks** and **Quality Attributes**, later in this document.

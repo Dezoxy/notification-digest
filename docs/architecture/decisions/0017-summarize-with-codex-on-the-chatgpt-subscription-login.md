@@ -12,10 +12,14 @@ and, with it, the chain design of
 there is one model call and no fallback provider. The per-digest provenance of
 ADR 2 stays.
 
-Decided and implemented on 2026-12-03. Not deployed at the time of writing: no
-scheduled digest has been summarized by Codex yet. The change is not
-image-only, so the release guard refuses the automatic deploy and it is applied
-once by hand. See [the runbook](../../azure-migration.md#codex-login).
+Decided and implemented on 2026-12-03. The change is not image-only, so the
+release guard refuses the automatic deploy; it was applied once by hand on
+2026-12-04 at 09:34 UTC. See [the runbook](../../azure-migration.md#codex-login).
+Observed that day: the `daytime` run at 12:00 UTC and the `evening` run at
+18:00 UTC were summarized by Codex (`gpt-6.2-sol`, translation on
+`gpt-6.1-terra`) and ended `cloud_job event=success`, and every run restored
+the login from the real vault and logged `codex_login event=unchanged`. Not yet
+observed: a refreshed login stored back.
 
 ## Context
 
@@ -112,8 +116,8 @@ Negative / accepted trade-offs:
 
 Not verified yet:
 
-- No scheduled digest has been summarized by Codex on the Azure jobs.
-- The Key Vault round trip was tested with a fake vault only.
+- A refreshed login stored back to the real vault. The restore is observed on
+  every run since 2026-12-04; the store-back was tested with a fake vault only.
 - The CLI's wording for a refusal and for a usage limit has not been observed.
   The patterns that classify them are guesses, so the translation retry may
   not trigger on a real refusal.
