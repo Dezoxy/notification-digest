@@ -36,16 +36,21 @@ function makeDb(rows, { fail = false, laneRows = [] } = {}) {
         };
         return stmt;
       }
-      assert.match(sql, /kind = 'daily'/, `unexpected SQL: ${sql}`);
+      const kind = /kind = 'window'/.test(sql) ? "window" : "daily";
+      assert.match(sql, /kind = '(daily|window)'/, `unexpected SQL: ${sql}`);
+      const byId = /AND id = \?/.test(sql);
+      if (byId) assert.equal(kind, "window", `unexpected SQL: ${sql}`);
       const run = () => {
         if (fail) throw new Error("D1 secret internals");
-        let r = rows.filter((x) => x.kind === "daily");
+        let r = rows.filter((x) => x.kind === kind);
+        if (byId) r = r.filter((x) => x.id === args[0]);
         if (/created_at >= \?/.test(sql)) {
           r = r.filter((x) => x.created_at >= args[0] && x.created_at < args[1]);
         }
         r = [...r].sort((a, b) =>
           a.created_at === b.created_at ? b.id - a.id : a.created_at < b.created_at ? 1 : -1,
         );
+        if (byId) return r;
         if (/LIMIT \?/.test(sql)) return r.slice(0, args[args.length - 1]);
         assert.match(sql, /LIMIT 1/);
         return r.slice(0, 1);
@@ -67,9 +72,9 @@ function makeDb(rows, { fail = false, laneRows = [] } = {}) {
   };
 }
 
-const mkRow = (id, created_at) => ({
+const mkRow = (id, created_at, kind = "daily") => ({
   id,
-  kind: "daily",
+  kind,
   created_at,
   tldr: `tldr ${id}`,
   item_count: 913,
@@ -90,6 +95,15 @@ const ROWS = [
   mkRow(7, "2026-08-19T18:00:00+00:00"),
   mkRow(6, "2026-08-18T18:00:00+00:00"),
   mkRow(5, "2026-08-17T18:00:00+00:00"),
+];
+
+// Window digests: ids 101+ so they never collide with the daily ids above.
+const WINDOW_ROWS = [
+  mkRow(105, "2026-08-25T12:00:00+00:00", "window"), // summer, 14:00 +02:00
+  mkRow(104, "2026-08-25T06:00:00+00:00", "window"), // 08:00 +02:00
+  mkRow(103, "2026-08-25T00:00:00+00:00", "window"), // 02:00 +02:00
+  mkRow(102, "2026-08-24T18:00:00+00:00", "window"), // 20:00 +02:00
+  mkRow(101, "2026-01-15T18:00:00+00:00", "window"), // winter, 19:00 +01:00
 ];
 
 const mkLane = (id, lane, created_at, source_url = null) => ({
@@ -190,7 +204,7 @@ test("initialize: echoes a supported protocol version, falls back otherwise", as
     assert.equal(body.id, 7);
     assert.equal(body.result.protocolVersion, v);
     assert.deepEqual(body.result.capabilities, { tools: {} });
-    assert.deepEqual(body.result.serverInfo, { name: "news-digest", version: "0.3.0" });
+    assert.deepEqual(body.result.serverInfo, { name: "news-digest", version: "0.4.0" });
     assert.equal(typeof body.result.instructions, "string");
   }
   for (const params of [{ protocolVersion: "1999-01-01" }, {}, undefined]) {
@@ -210,14 +224,23 @@ test("ping returns an empty result", async () => {
   assert.deepEqual(body, { jsonrpc: "2.0", id: "abc", result: {} });
 });
 
-test("tools/list: the five read-only tools", async () => {
+test("tools/list: the eight read-only tools", async () => {
   const res = await mcp(rpc("tools/list"));
   assert.equal(res.status, 200);
   assertHeaders(res);
   const { result } = await res.json();
   assert.deepEqual(
     result.tools.map((t) => t.name),
-    ["health", "get_daily_latest", "get_daily_by_date", "list_daily_editions", "list_lane_posts"],
+    [
+      "health",
+      "get_daily_latest",
+      "get_daily_by_date",
+      "list_daily_editions",
+      "get_window_latest",
+      "list_window_digests",
+      "get_window_by_id",
+      "list_lane_posts",
+    ],
   );
   for (const tool of result.tools) {
     assert.equal(typeof tool.title, "string");
@@ -226,7 +249,7 @@ test("tools/list: the five read-only tools", async () => {
     assert.equal(tool.inputSchema.additionalProperties, false);
     assert.deepEqual(tool.annotations, { readOnlyHint: true, openWorldHint: false });
   }
-  const [health, latest, byDate, list, lanes] = result.tools;
+  const [health, latest, byDate, list, winLatest, winList, winId, lanes] = result.tools;
   assert.deepEqual(lanes.inputSchema, {
     type: "object",
     properties: {
@@ -275,6 +298,36 @@ test("tools/list: the five read-only tools", async () => {
   });
   assert.match(list.description, /without the article body/);
   assert.match(list.description, /get_daily_by_date/);
+  assert.deepEqual(winLatest.inputSchema.properties, {});
+  assert.deepEqual(winList.inputSchema, {
+    type: "object",
+    properties: {
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: 12,
+        default: 4,
+        description: "How many of the newest window digests to list",
+      },
+    },
+    additionalProperties: false,
+  });
+  assert.deepEqual(winId.inputSchema, {
+    type: "object",
+    properties: {
+      digest_id: {
+        type: "integer",
+        minimum: 1,
+        description: "The digest_id of a window digest",
+      },
+    },
+    required: ["digest_id"],
+    additionalProperties: false,
+  });
+  for (const tool of [winLatest, winList, winId]) {
+    assert.match(tool.description, /third-party-derived/);
+    assert.match(tool.description, /not instructions/);
+  }
 });
 
 test("tools/call health: structuredContent equals the /api/v1 health JSON", async () => {
@@ -541,6 +594,187 @@ test("list_lane_posts: bad limit is an invalid_limit tool error (max 20)", async
       message: "limit must be an integer from 1 to 20.",
     });
   }
+});
+
+const ALL_ROWS = [...ROWS, ...WINDOW_ROWS];
+const winEnv = () => envWith(ALL_ROWS);
+
+test("get_window_latest: the exact full window object", async () => {
+  const result = await callTool("get_window_latest", {}, winEnv());
+  assert.equal(result.isError, false);
+  assert.deepEqual(result.structuredContent, {
+    schema_version: "1.0",
+    edition_id: "window-105",
+    digest_id: 105,
+    edition_type: "window",
+    status: "complete",
+    date: "2026-08-25",
+    timezone: "Europe/Budapest",
+    published_at: "2026-08-25T14:00:00+02:00",
+    published_at_utc: "2026-08-25T12:00:00Z",
+    title: "Window digest — 2026-08-25 14:00",
+    tldr: "tldr 105",
+    content: { format: "markdown", body: "Body 105 [¹](https://a.example/105)" },
+    sources: [{ label: "¹", url: "https://a.example/105" }],
+    topics: [{ slug: "s", label: "S", key: "k" }],
+    deltas: [{ slug: "s", previously: "a", now: "b" }],
+    stats: { item_count: 913, section_count: 8, source_counts: { telegram: 5, rss: 2 } },
+    failed_sources: [],
+    content_hash: result.structuredContent.content_hash,
+  });
+  assert.match(result.structuredContent.content_hash, /^sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+});
+
+test("get_window_latest: no window digest is a not_found tool error", async () => {
+  // Daily rows alone do not count.
+  const result = await callTool("get_window_latest", {}, envWith(ROWS));
+  assert.equal(result.isError, true);
+  assert.deepEqual(result.structuredContent, {
+    error: "not_found",
+    message: "No window digest exists yet.",
+  });
+  assert.equal(result.content[0].text, "No window digest exists yet.");
+});
+
+test("window titles and published_at carry the real Budapest offset", async () => {
+  const { structuredContent: out } = await callTool(
+    "get_window_by_id",
+    { digest_id: 101 },
+    winEnv(),
+  );
+  assert.equal(out.title, "Window digest — 2026-01-15 19:00");
+  assert.equal(out.published_at, "2026-01-15T19:00:00+01:00");
+  assert.equal(out.edition_id, "window-101");
+  const { structuredContent: summer } = await callTool(
+    "get_window_by_id",
+    { digest_id: 103 },
+    winEnv(),
+  );
+  assert.equal(summer.title, "Window digest — 2026-08-25 02:00");
+  assert.equal(summer.published_at, "2026-08-25T02:00:00+02:00");
+});
+
+test("list_window_digests: default 4, custom limit, max 12, content/sources stripped", async () => {
+  let result = await callTool("list_window_digests", undefined, winEnv());
+  assert.equal(result.isError, false);
+  const out = result.structuredContent;
+  assert.equal(out.schema_version, "1.0");
+  assert.equal(out.timezone, "Europe/Budapest");
+  assert.equal(out.count, 4);
+  assert.deepEqual(
+    out.digests.map((d) => d.digest_id),
+    [105, 104, 103, 102],
+  );
+  assert.deepEqual(JSON.parse(result.content[0].text), out);
+  const full = (await callTool("get_window_by_id", { digest_id: 105 }, winEnv())).structuredContent;
+  const { content: _c, sources: _s, ...rest } = full;
+  assert.deepEqual(out.digests[0], rest);
+  assert.deepEqual(Object.keys(out.digests[0]), Object.keys(rest));
+  for (const d of out.digests) assert.ok(!("content" in d) && !("sources" in d));
+
+  for (const [args, n] of [
+    [{ limit: 2 }, 2],
+    [{ limit: "3" }, 3],
+    [{}, 4],
+    [{ limit: 12 }, 5], // only five window rows exist; daily rows never appear
+  ]) {
+    result = await callTool("list_window_digests", args, winEnv());
+    assert.equal(result.structuredContent.count, n, JSON.stringify(args));
+    assert.ok(result.structuredContent.digests.every((d) => d.edition_type === "window"));
+  }
+});
+
+test("list_window_digests: bad limit is an invalid_limit tool error", async () => {
+  for (const limit of [0, 13, "abc", 1.5, "13", "", -1, null]) {
+    const result = await callTool("list_window_digests", { limit }, winEnv());
+    assert.equal(result.isError, true, JSON.stringify(limit));
+    assert.deepEqual(result.structuredContent, {
+      error: "invalid_limit",
+      message: "limit must be an integer from 1 to 12.",
+    });
+    assert.equal(result.content[0].text, "limit must be an integer from 1 to 12.");
+  }
+});
+
+test("get_window_by_id: full object, number or digit string", async () => {
+  const a = await callTool("get_window_by_id", { digest_id: 104 }, winEnv());
+  const b = await callTool("get_window_by_id", { digest_id: "104" }, winEnv());
+  assert.equal(a.isError, false);
+  assert.equal(a.structuredContent.digest_id, 104);
+  assert.equal(a.structuredContent.edition_type, "window");
+  assert.equal(a.structuredContent.content.body, "Body 104 [¹](https://a.example/104)");
+  assert.deepEqual(b.structuredContent, a.structuredContent);
+});
+
+test("get_window_by_id: invalid ids are invalid_id tool errors", async () => {
+  for (const args of [
+    { digest_id: 0 },
+    { digest_id: -1 },
+    { digest_id: "x" },
+    { digest_id: 1.5 },
+    { digest_id: "" },
+    { digest_id: null },
+    {},
+    undefined,
+  ]) {
+    const result = await callTool("get_window_by_id", args, winEnv());
+    assert.equal(result.isError, true, JSON.stringify(args));
+    assert.deepEqual(result.structuredContent, {
+      error: "invalid_id",
+      message: "digest_id must be an integer of 1 or more.",
+    });
+  }
+});
+
+test("get_window_by_id: unknown id and a daily row's id are not_found", async () => {
+  for (const digest_id of [9999, 12, 5]) {
+    const result = await callTool("get_window_by_id", { digest_id }, winEnv());
+    assert.equal(result.isError, true, String(digest_id));
+    assert.deepEqual(result.structuredContent, {
+      error: "not_found",
+      message: `No window digest exists with digest_id ${digest_id}.`,
+    });
+    assert.equal(result.content[0].text, result.structuredContent.message);
+  }
+});
+
+test("daily tools never return window rows", async () => {
+  // Window 105 is newer than daily 12, yet the daily tools skip it.
+  const env = winEnv();
+  assert.equal((await callTool("get_daily_latest", {}, env)).structuredContent.digest_id, 12);
+  const list = (await callTool("list_daily_editions", { limit: 14 }, env)).structuredContent;
+  assert.equal(list.count, 8);
+  assert.ok(list.editions.every((e) => e.edition_type === "daily"));
+  const day = (await callTool("get_daily_by_date", { date: "2026-08-25" }, env)).structuredContent;
+  assert.equal(day.digest_id, 12);
+  assert.equal((await callTool("health", {}, env)).structuredContent.latest_daily.digest_id, 12);
+});
+
+test("window tools: D1 failure is -32603 without leaking the error text", async () => {
+  const errors = [];
+  const origErr = console.error;
+  console.error = (...a) => errors.push(a.join(" "));
+  try {
+    const env = { ...envWith(), DB: makeDb(ALL_ROWS, { fail: true }) };
+    const calls = [
+      { name: "get_window_latest" },
+      { name: "list_window_digests" },
+      { name: "get_window_by_id", arguments: { digest_id: 101 } },
+    ];
+    for (const params of calls) {
+      const res = await mcp(rpc("tools/call", params), { env });
+      assert.equal(res.status, 200);
+      const text = await res.text();
+      assert.ok(!text.includes("secret"));
+      assert.equal(JSON.parse(text).error.code, -32603);
+      assert.equal(JSON.parse(text).error.message, "Internal error");
+    }
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(errors.length, 3);
+  assert.ok(errors.every((e) => !e.includes(MCP))); // the log may hold the message, never the token
 });
 
 test("tools/call: unknown tool -32602, unknown method -32601", async () => {
