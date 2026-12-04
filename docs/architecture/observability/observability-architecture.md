@@ -66,18 +66,18 @@ the job schedules.
 The failure rule declares dimensions for the logical job and failure stage.
 Application logs identify known collection, synthesis and delivery failures,
 with generic categories for unclassified or older logs. Platform failures use
-the resource name to identify the job. These
-dimensions were deployed and read back from Azure on 2026-10-10, and the query
-was tested against real and synthetic logs. A notification received by the owner
-with the new dimensions still needs confirmation. Query validation remains skipped
-in Terraform because the log tables do not exist before the first execution.
+the resource name to identify the job. These dimensions were deployed and read
+back from Azure on 2026-10-10, and the query was tested against real and
+synthetic logs. A notification received by the owner with the new dimensions
+still needs confirmation. Query validation remains skipped in Terraform because
+the log tables do not exist before the first execution.
 
-A `freshness` rule (no success inside a job's expected window) ran from 2026-10-09
-and was removed in November 2026 to save its monthly fee: in its last 30 days
-it fired four times for this service, each about two hours after a `failures`
-alert. On 2026-10-10, `failures` fired after the daytime job failed synthesis.
-The alert later automatically resolved as its rolling condition cleared; that
-does not prove digest recovery.
+A `freshness` rule (no success inside a job's expected window) ran from
+2026-10-09 and was removed in November 2026 to save its monthly fee: in its last
+30 days it fired four times for this service, each about two hours after a
+`failures` alert. On 2026-10-10, `failures` fired after the daytime job failed
+synthesis. The alert later automatically resolved as its rolling condition
+cleared; that does not prove digest recovery.
 
 ### How a failure actually becomes visible
 
