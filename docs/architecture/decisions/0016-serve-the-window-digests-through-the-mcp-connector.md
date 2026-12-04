@@ -10,9 +10,11 @@ Amends [13. Serve the digest to ChatGPT through an MCP connector](0013-serve-the
 the connector, its token and its read-only shape are unchanged, but it now also
 serves the 6-hourly window digests, through three more tools.
 
-Decided on 2026-12-04. Not yet deployed. Not yet observed: any call from
-ChatGPT to the new tools. After the Worker is deployed, ChatGPT has to refresh
-the connector before it lists them.
+Decided on 2026-12-04. Deployed the same day: the merge of
+[PR #352](https://github.com/Dezoxy/notification-digest/pull/352) at 07:24 UTC
+was followed by the Worker's automatic deploy at 07:25 UTC. Not yet observed:
+any call from ChatGPT to the new tools. ChatGPT has to refresh the connector
+before it lists them.
 
 ## Context
 
