@@ -57,7 +57,7 @@ def cfg(tmp_path, monkeypatch):
 
     A stub class was used here first and it hid a live AttributeError: the
     stub declared `claude_model`, run_patreon read `cfg.claude_model`, and
-    both were wrong -- the real field is `anthropic_model`. The fake agreed
+    both were wrong -- the real field is `codex_model`. The fake agreed
     with the bug, so 1085 tests passed and the first real run crashed. A
     dataclass built from env cannot drift from the code that reads it.
     """

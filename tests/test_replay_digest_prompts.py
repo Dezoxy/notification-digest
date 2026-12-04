@@ -1,4 +1,4 @@
-"""Tests for scripts/replay_digest_prompts.py (offline prompt A/B replay). No network, no Claude."""
+"""Tests for scripts/replay_digest_prompts.py (offline prompt A/B replay). No network, no model."""
 
 from __future__ import annotations
 
@@ -137,27 +137,29 @@ def test_main_refuses_out_inside_repo(db: tuple[Path, sqlite3.Connection], capsy
 
 def test_env_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
-    (home / ".claude").mkdir(parents=True)
+    (home / ".codex").mkdir(parents=True)
+    (home / ".codex" / "auth.json").write_text("{}")
     monkeypatch.setenv("HOME", str(home))
-    good = tmp_path / "cfg"
+    good = tmp_path / "codex-home"
     good.mkdir()
 
     def with_env(env: dict[str, str]) -> None:
-        monkeypatch.setattr(replay, "claude_subprocess_env", lambda: env)
-        replay.check_claude_env()
+        monkeypatch.setattr(replay, "codex_subprocess_env", lambda: env)
+        replay.check_codex_env()
 
-    with_env({"CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_CONFIG_DIR": str(good)})
-    with pytest.raises(replay.ReplayError, match="OAUTH"):
-        with_env({"CLAUDE_CONFIG_DIR": str(good)})
-    with pytest.raises(replay.ReplayError, match="CLAUDE_CONFIG_DIR is not set"):
-        with_env({"CLAUDE_CODE_OAUTH_TOKEN": "t"})
+    with pytest.raises(replay.ReplayError, match="holds no login"):
+        with_env({"CODEX_HOME": str(good)})
+    (good / "auth.json").write_text("{}")
+    with_env({"CODEX_HOME": str(good)})
+    with pytest.raises(replay.ReplayError, match="CODEX_HOME is not set"):
+        with_env({})
     with pytest.raises(replay.ReplayError, match="does not exist"):
-        with_env({"CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_CONFIG_DIR": str(tmp_path / "nope")})
-    with pytest.raises(replay.ReplayError, match=r"~/\.claude"):
-        with_env({"CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_CONFIG_DIR": str(home / ".claude")})
-    (good / "CLAUDE.md").write_text("global instructions")
-    with pytest.raises(replay.ReplayError, match="CLAUDE.md"):
-        with_env({"CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_CONFIG_DIR": str(good)})
+        with_env({"CODEX_HOME": str(tmp_path / "nope")})
+    with pytest.raises(replay.ReplayError, match=r"~/\.codex"):
+        with_env({"CODEX_HOME": str(home / ".codex")})
+    (good / "AGENTS.md").write_text("global instructions")
+    with pytest.raises(replay.ReplayError, match="AGENTS.md"):
+        with_env({"CODEX_HOME": str(good)})
 
 
 def test_db_is_opened_read_only(db: tuple[Path, sqlite3.Connection]) -> None:
@@ -262,8 +264,8 @@ def run_env(db: tuple[Path, sqlite3.Connection], tmp_path: Path, monkeypatch: py
             return "Sure:\n```json\n" + json.dumps([entry]) + "\n```"
         return CANNED
 
-    monkeypatch.setattr(replay, "run_claude", fake_claude)
-    monkeypatch.setattr(replay, "check_claude_env", lambda: None)
+    monkeypatch.setattr(replay, "run_codex", fake_claude)
+    monkeypatch.setattr(replay, "check_codex_env", lambda: None)
     monkeypatch.setattr(replay, "load_old_template", lambda ref: TEMPLATE)
     return path, tmp_path / "out", target, calls
 
@@ -322,7 +324,7 @@ def test_claude_exception_writes_error_without_prompt(
     def boom(prompt: str, model: str, timeout: int, effort: str) -> str:
         raise replay.sm.SummarizeError("claude -p exited 1")
 
-    monkeypatch.setattr(replay, "run_claude", boom)
+    monkeypatch.setattr(replay, "run_codex", boom)
     assert replay.main(args_for(out, path, str(target), arms="old")) == 0
     d = out / str(target)
     assert not (d / "old-s1.raw.md").exists()
@@ -343,7 +345,7 @@ def test_validate_failure_moves_raw_aside_so_a_rerun_retries(
     run_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path, out, target, calls = run_env
-    monkeypatch.setattr(replay, "run_claude", lambda *a: "You've hit your usage limit")
+    monkeypatch.setattr(replay, "run_codex", lambda *a: "You've hit your usage limit")
     assert replay.main(args_for(out, path, str(target), arms="new")) == 0
     d = out / str(target)
     assert not (d / "new-s1.raw.md").exists() and not (d / "new-s1.shipped.md").exists()
@@ -361,7 +363,7 @@ def test_run_stops_after_consecutive_failures(
         attempts.append("call")
         raise RuntimeError("limit")
 
-    monkeypatch.setattr(replay, "run_claude", failing)
+    monkeypatch.setattr(replay, "run_codex", failing)
     argv = args_for(out, path, str(target))
     argv[argv.index("--samples") + 1] = "5"  # 5 samples x 2 arms = 10 possible calls
     assert replay.main(argv) == 2

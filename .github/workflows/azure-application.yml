@@ -42,18 +42,22 @@ jobs:
         run: docker rm --force digest-azurite || true
       - name: Build migration container without runtime credentials
         run: docker build --tag notification-digest-ci .
-      - name: Verify Node and Claude CLI without runtime credentials
+      - name: Verify Node and Codex CLI without runtime credentials
         run: |
-          expected_cli=$(sed -n 's/^RUN npm install -g @anthropic-ai\/claude-code@\([^[:space:]]*\)$/\1/p' Dockerfile)
+          expected_cli=$(sed -n 's/^RUN npm install -g @openai\/codex@\([^[:space:]]*\)$/\1/p' Dockerfile)
           test -n "$expected_cli"
           docker run --rm --network none --entrypoint sh \
-            --env EXPECTED_CLAUDE_CLI="$expected_cli" notification-digest-ci -c '
+            --env EXPECTED_CODEX_CLI="$expected_cli" notification-digest-ci -c '
               set -eu
               node --version
               npm --version
               node -e "if (parseInt(process.versions.node, 10) < 22) process.exit(1)"
-              test "$(claude --version)" = "$EXPECTED_CLAUDE_CLI (Claude Code)"
-              claude --help >/dev/null
+              test "$(codex --version)" = "codex-cli $EXPECTED_CODEX_CLI"
+              # Every call disables these by name, and an unknown name fails it.
+              python -c "from digest.codex_cli import DISABLED_FEATURES; print(*DISABLED_FEATURES, sep=chr(10))" > /tmp/disabled
+              codex features list | cut -d" " -f1 > /tmp/features
+              test -z "$(grep -vxFf /tmp/features /tmp/disabled)"
+              test "$(stat -c %a /home/digest/.codex)" = 700
             '
       - name: Verify fencing when the runner is container PID 1
         run: |

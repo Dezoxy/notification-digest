@@ -2,18 +2,15 @@ import dataclasses
 import json
 import logging
 import re
-import subprocess
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import pytest
 
 import digest.summarize as summarize_mod
-from digest.anthropic_api import EFFORT, AnthropicApiError, FederationConfig
+from digest.codex_cli import CodexError, CodexResult
 from digest.emailer import render_html
 from digest.state import Item
 from digest.summarize import (
-    FallbackLeg,
     ModelRun,
     SafeguardsRefusalError,
     SummarizeError,
@@ -29,8 +26,8 @@ from digest.summarize import (
     format_recent_arcs,
     format_recent_coverage,
     renumber_citations,
-    run_claude,
-    run_with_fallbacks,
+    run_codex,
+    run_model,
     select_balanced_items_for_prompt,
     select_items_for_prompt,
     split_sentences,
@@ -344,254 +341,63 @@ def test_select_items_for_prompt_emoji_heavy_text_shrinks_though_char_count_woul
     assert len(build_prompt(selected, [], "").encode("utf-8")) <= max_prompt_bytes
 
 
-# --- run_claude ---
+# --- run_codex ---
+# The subprocess itself is tests/test_codex_cli.py's subject. These cover what
+# run_codex adds: the scrubbed environment and the exception mapping.
 
 
-def _fake_completed(returncode=0, stdout="## Needs attention\n...", stderr=""):
-    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
-
-
-def test_run_claude_success_returns_stripped_stdout(monkeypatch):
+def test_run_codex_returns_the_answer_and_passes_the_scrubbed_env(monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("CODEX_HOME", "/private/codex")
+    monkeypatch.setenv("TG_SESSION", "telegram-session-secret")
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-reach-the-cli")
     captured = {}
 
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = cmd
-        captured["kwargs"] = kwargs
-        return _fake_completed(stdout="  ## Needs attention\nsome text  \n")
-
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
-
-    result = run_claude("the prompt", model="claude-opus-5", timeout_seconds=300, effort="high")
-
-    assert result == "## Needs attention\nsome text"
-    assert captured["cmd"] == [
-        "claude",
-        "-p",
-        "--model",
-        "claude-opus-5",
-        "--output-format",
-        "text",
-        "--tools",
-        "",
-        "--effort",
-        "high",
-    ]
-    assert captured["kwargs"]["input"] == "the prompt"
-    assert captured["kwargs"]["timeout"] == 300
-    assert captured["kwargs"]["capture_output"] is True
-    assert captured["kwargs"]["text"] is True
-
-
-def test_run_claude_passes_explicit_utf8_encoding(monkeypatch):
-    # P1 finding: build_prompt now serializes with ensure_ascii=False, so the
-    # prompt can contain raw non-ASCII UTF-8 text. text=True alone lets
-    # subprocess fall back to locale.getpreferredencoding(), and
-    # claude_subprocess_env()'s scrubbed env carries no LANG/LC_ALL -- so
-    # without an explicit encoding, writing a non-ASCII prompt to stdin could
-    # raise UnicodeEncodeError depending on the ambient locale. encoding must
-    # be pinned to "utf-8" explicitly, independent of any locale.
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["kwargs"] = kwargs
-        return _fake_completed()
-
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
-
-    run_claude("the prompt", model="claude-opus-5", timeout_seconds=300, effort="high")
-
-    assert captured["kwargs"]["encoding"] == "utf-8"
-
-
-def test_run_claude_disables_all_tools_via_argv(monkeypatch):
-    # Finding A (P1): `claude -p` runs the full agent with tools available
-    # by default. `--tools ""` must be present so a prompt injection in
-    # scraped message text has no tool to invoke.
-    #
-    # Also covers the `--effort` flag (added for CLAUDE_EFFORT): it must be
-    # present in argv with the configured value, immediately following its
-    # flag.
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = cmd
-        return _fake_completed()
-
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
-
-    run_claude("the prompt", model="claude-opus-5", timeout_seconds=300, effort="xhigh")
-
-    cmd = captured["cmd"]
-    assert "--tools" in cmd
-    assert cmd[cmd.index("--tools") + 1] == ""
-    assert "--effort" in cmd
-    assert cmd[cmd.index("--effort") + 1] == "xhigh"
-
-
-def test_run_claude_env_is_scrubbed_of_secrets(monkeypatch):
-    # Finding A (P1): the subprocess must not inherit the parent env --
-    # TG_SESSION, TG_API_HASH, SMTP_PASSWORD, and any X_* creds must never
-    # reach the summarizer subprocess, even though they're set in the
-    # parent process running this test.
-    monkeypatch.setenv("TG_SESSION", "super-secret-session-string")
-    monkeypatch.setenv("TG_API_HASH", "super-secret-api-hash")
-    monkeypatch.setenv("SMTP_PASSWORD", "super-secret-smtp-password")
-    monkeypatch.setenv("X_API_KEY", "super-secret-x-key")
-
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["kwargs"] = kwargs
-        return _fake_completed()
-
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
-
-    run_claude("the prompt", model="claude-opus-5", timeout_seconds=300, effort="high")
-
-    assert "env" in captured["kwargs"]
-    env = captured["kwargs"]["env"]
-    assert env is not None
-    leaked = [k for k in env if k.startswith(("TG_", "SMTP_", "X_"))]
-    assert leaked == []
-
-
-def test_run_claude_forwards_the_cli_oauth_token(monkeypatch):
-    # Regression, 2026-08-29: the allowlist withheld CLAUDE_CODE_OAUTH_TOKEN.
-    # That was harmless while auth came from a login persisted in
-    # CLAUDE_CONFIG_DIR, and became a total outage the moment the homelab
-    # moved to a long-lived token and removed the login directory -- every
-    # summarize call died "Not logged in · Please run /login".
-    #
-    # The sibling test above proves secrets are withheld. Nothing proved the
-    # CLI's OWN credential gets through, which is why the regression shipped.
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-test-token")
-    monkeypatch.setenv("SMTP_PASSWORD", "super-secret-smtp-password")
-
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["kwargs"] = kwargs
-        return _fake_completed()
-
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
-
-    run_claude("the prompt", model="claude-opus-5", timeout_seconds=300, effort="high")
-
-    env = captured["kwargs"]["env"]
-    assert env.get("CLAUDE_CODE_OAUTH_TOKEN") == "sk-ant-oat01-test-token"
-    # ...and widening the allowlist must not have widened it for anything else
-    assert "SMTP_PASSWORD" not in env
-
-
-def test_run_claude_nonzero_exit_raises_summarize_error_without_stderr_content(monkeypatch):
-    fake_stderr = "auth error: session expired SECRET_STDERR_MARKER_98765"
-
-    def fake_run(cmd, **kwargs):
-        return _fake_completed(returncode=1, stdout="", stderr=fake_stderr)
-
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
-
-    with pytest.raises(SummarizeError, match="exited 1") as exc_info:
-        run_claude("the prompt", model="claude-opus-5", timeout_seconds=300, effort="high")
-
-    assert "SECRET_STDERR_MARKER_98765" not in str(exc_info.value)
-
-
-def test_run_claude_empty_stdout_raises_summarize_error(monkeypatch):
-    def fake_run(cmd, **kwargs):
-        return _fake_completed(returncode=0, stdout="   \n  ")
-
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
-
-    with pytest.raises(SummarizeError, match="empty"):
-        run_claude("the prompt", model="claude-opus-5", timeout_seconds=300, effort="high")
-
-
-def test_run_claude_timeout_raises_summarize_error(monkeypatch):
-    def fake_run(cmd, **kwargs):
-        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout"])
-
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
-
-    with pytest.raises(SummarizeError, match="timed out"):
-        run_claude("the prompt", model="claude-opus-5", timeout_seconds=5, effort="high")
-
-
-def test_run_claude_error_never_includes_the_prompt(monkeypatch):
-    def fake_run(cmd, **kwargs):
-        return _fake_completed(returncode=1, stdout="", stderr="boom")
-
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
-
-    secret_prompt = "SECRET_MESSAGE_CONTENT_12345"
-    with pytest.raises(SummarizeError) as exc_info:
-        run_claude(secret_prompt, model="claude-opus-5", timeout_seconds=300, effort="high")
-
-    assert secret_prompt not in str(exc_info.value)
-
-
-# Realistic sample of the live-verified refusal text (production incident,
-# digests 20 and 60, 2026-08-01, reproduced against `claude` CLI 2.1.220):
-# an API-level error written to stdout with exit 1 and empty stderr.
-_SAFEGUARDS_REFUSAL_STDOUT = (
-    "API Error: Sonnet 5's safeguards flagged this message. Our intentionally "
-    "broad safeguards allow us to deliver more capabilities faster, but can "
-    "sometimes flag legitimate cybersecurity work. Apply to the Cyber "
-    "Verification Program to reduce these interruptions. Learn more: "
-    "https://support.claude.com/en/articles/example\n\n"
-    "Request ID: req_011CTestRequestId1234567890abcdef\n"
-)
-
-
-def test_run_claude_safeguards_refusal_raises_safeguards_refusal_error(monkeypatch):
-    def fake_run(cmd, **kwargs):
-        return _fake_completed(returncode=1, stdout=_SAFEGUARDS_REFUSAL_STDOUT, stderr="")
-
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
-
-    with pytest.raises(SafeguardsRefusalError) as exc_info:
-        run_claude("the prompt", model="sonnet", timeout_seconds=300, effort="medium")
-
-    message = str(exc_info.value)
-    # The exception message must be the fixed, content-free template only --
-    # none of the live refusal text (which could in principle vary, or in a
-    # different incident could echo submitted content) may leak into it.
-    assert "safeguards flagged this message" not in message
-    assert "Cyber Verification Program" not in message
-    assert "Request ID" not in message
-    assert "exited 1" in message
-
-
-def test_run_claude_nonrefusal_nonzero_exit_raises_plain_summarize_error(monkeypatch):
-    # Some other API/CLI failure that happens to also produce non-empty
-    # stdout must NOT be misclassified as a safeguards refusal -- only the
-    # fixed marker (stdout head starting with "API Error:" AND containing
-    # "safeguards flagged") should trigger SafeguardsRefusalError.
-    def fake_run(cmd, **kwargs):
-        return _fake_completed(
-            returncode=1, stdout="API Error: rate limit exceeded, try again later\n", stderr=""
+    def fake_run_exec(prompt, model, timeout_seconds, effort, env, **kwargs):
+        captured.update(
+            prompt=prompt, model=model, timeout=timeout_seconds, effort=effort, env=env, **kwargs
         )
+        return CodexResult(text="## Topic\n\nbody")
 
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(summarize_mod, "run_exec", fake_run_exec)
 
-    with pytest.raises(SummarizeError) as exc_info:
-        run_claude("the prompt", model="claude-opus-5", timeout_seconds=300, effort="high")
+    assert run_codex("the prompt", "gpt-6.2-sol", 30, "high") == "## Topic\n\nbody"
+    assert captured["prompt"] == "the prompt"
+    assert (captured["model"], captured["timeout"], captured["effort"]) == (
+        "gpt-6.2-sol",
+        30,
+        "high",
+    )
+    assert "web_search" not in captured
+    assert captured["env"]["CODEX_HOME"] == "/private/codex"
+    assert "TG_SESSION" not in captured["env"]
+    assert "OPENAI_API_KEY" not in captured["env"]
 
-    assert not isinstance(exc_info.value, SafeguardsRefusalError)
+
+@pytest.mark.parametrize("reason", ["timeout", "auth", "usage_limit", "cli_exit", "no_output"])
+def test_run_codex_failure_raises_plain_summarize_error(monkeypatch, reason):
+    def fake_run_exec(*args, **kwargs):
+        raise CodexError(reason, "exit 1 (stdout suppressed, 12 chars)")
+
+    monkeypatch.setattr(summarize_mod, "run_exec", fake_run_exec)
+
+    with pytest.raises(SummarizeError) as excinfo:
+        run_codex("SECRET-PROMPT-CONTENT", "gpt-6.2-sol", 30, "high")
+    assert not isinstance(excinfo.value, SafeguardsRefusalError)
+    assert reason in str(excinfo.value)
+    assert "SECRET-PROMPT-CONTENT" not in str(excinfo.value)
+    # The CLI's own exception is dropped: its traceback could carry output.
+    assert excinfo.value.__cause__ is None
 
 
-def test_run_claude_generic_nonzero_exit_reports_both_stream_lengths(monkeypatch):
-    def fake_run(cmd, **kwargs):
-        return _fake_completed(returncode=1, stdout="some stdout output", stderr="some stderr")
+def test_run_codex_refusal_raises_safeguards_refusal_error(monkeypatch):
+    def fake_run_exec(*args, **kwargs):
+        raise CodexError("refusal", "exit 1 (stdout suppressed, 80 chars)")
 
-    monkeypatch.setattr(summarize_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(summarize_mod, "run_exec", fake_run_exec)
 
-    with pytest.raises(SummarizeError) as exc_info:
-        run_claude("the prompt", model="claude-opus-5", timeout_seconds=300, effort="high")
-
-    message = str(exc_info.value)
-    assert f"stdout suppressed, {len('some stdout output')} chars" in message
-    assert f"stderr suppressed, {len('some stderr')} chars" in message
+    with pytest.raises(SafeguardsRefusalError):
+        run_codex("prompt", "gpt-6.1-terra", 30, "high")
 
 
 # --- validate_output ---
@@ -899,11 +705,11 @@ def test_summarize_builds_prompt_and_runs_claude(monkeypatch):
         return "built prompt"
 
     def fake_run_claude(prompt, model, timeout_seconds, effort):
-        calls["run_claude"] = (prompt, model, timeout_seconds, effort)
+        calls["run_codex"] = (prompt, model, timeout_seconds, effort)
         return _MODEL_OUTPUT
 
     monkeypatch.setattr(summarize_mod, "build_prompt", fake_build_prompt)
-    monkeypatch.setattr(summarize_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(summarize_mod, "run_codex", fake_run_claude)
 
     items = [_item()]
     result, deltas, arc_keys, _model_run = summarize(
@@ -913,13 +719,13 @@ def test_summarize_builds_prompt_and_runs_claude(monkeypatch):
     assert result == "⚠ telegram collection failed this run\n\n" + _MODEL_OUTPUT
     assert deltas == []
     assert calls["build_prompt"] == (items, ["telegram"], "")
-    assert calls["run_claude"] == ("built prompt", "claude-opus-5", 300, "high")
+    assert calls["run_codex"] == ("built prompt", "claude-opus-5", 300, "high")
 
 
 def test_summarize_threads_effort_through_to_run_claude(monkeypatch):
-    # The `effort` parameter must reach run_claude unchanged -- this is the
-    # only hop between Config.claude_effort (via digest/main.py) and the
-    # `--effort` argv flag run_claude builds.
+    # The `effort` parameter must reach run_codex unchanged -- this is the
+    # only hop between Config.codex_effort (via digest/main.py) and the
+    # `--effort` argv flag run_codex builds.
     captured = {}
 
     def fake_run_claude(prompt, model, timeout_seconds, effort):
@@ -931,7 +737,7 @@ def test_summarize_threads_effort_through_to_run_claude(monkeypatch):
         "build_prompt",
         lambda items, failed_sources, recent_coverage, recent_arcs="": "p",
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(summarize_mod, "run_codex", fake_run_claude)
 
     summarize([_item()], [], "", "claude-opus-5", 300, "xhigh")
 
@@ -946,7 +752,7 @@ def test_summarize_prepends_banner_for_single_failed_source(monkeypatch):
     )
     monkeypatch.setattr(
         summarize_mod,
-        "run_claude",
+        "run_codex",
         lambda prompt, model, timeout_seconds, effort: _MODEL_OUTPUT,
     )
 
@@ -967,7 +773,7 @@ def test_summarize_no_failed_sources_returns_model_output_unchanged(monkeypatch)
     )
     monkeypatch.setattr(
         summarize_mod,
-        "run_claude",
+        "run_codex",
         lambda prompt, model, timeout_seconds, effort: _MODEL_OUTPUT,
     )
 
@@ -988,7 +794,7 @@ def test_summarize_prepends_one_banner_line_per_failed_source_in_order(monkeypat
     )
     monkeypatch.setattr(
         summarize_mod,
-        "run_claude",
+        "run_codex",
         lambda prompt, model, timeout_seconds, effort: _MODEL_OUTPUT,
     )
 
@@ -1009,7 +815,7 @@ def test_summarize_raises_when_run_claude_returns_a_refusal(monkeypatch):
         return "I can't help with summarizing this content."
 
     monkeypatch.setattr(summarize_mod, "build_prompt", fake_build_prompt)
-    monkeypatch.setattr(summarize_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(summarize_mod, "run_codex", fake_run_claude)
 
     with pytest.raises(SummarizeError, match="no real '## ' heading"):
         summarize([_item()], [], "", "claude-opus-5", 300, "high")
@@ -1352,7 +1158,7 @@ def test_summarize_returns_parsed_deltas_and_strips_fence_from_body(monkeypatch)
         "build_prompt",
         lambda items, failed_sources, recent_coverage, recent_arcs="": "p",
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: model_output)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: model_output)
 
     body_md, deltas, arc_keys, _model_run = summarize(
         [_item()], [], "", "claude-opus-5", 300, "high"
@@ -1375,7 +1181,7 @@ def test_summarize_with_failed_sources_banner_still_strips_deltas_and_returns_th
         "build_prompt",
         lambda items, failed_sources, recent_coverage, recent_arcs="": "p",
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: model_output)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: model_output)
 
     body_md, deltas, arc_keys, _model_run = summarize(
         [_item()], ["telegram"], "", "claude-opus-5", 300, "high"
@@ -1400,7 +1206,7 @@ def test_summarize_returns_parsed_arc_keys_and_strips_fence_from_body(monkeypatc
         "build_prompt",
         lambda items, failed_sources, recent_coverage, recent_arcs="": "p",
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: model_output)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: model_output)
 
     body_md, _deltas, arc_keys, _model_run = summarize(
         [_item()], [], "", "claude-opus-5", 300, "high"
@@ -1422,7 +1228,7 @@ def test_summarize_strips_both_arcs_and_deltas_fences_arcs_extracted_first(monke
         "build_prompt",
         lambda items, failed_sources, recent_coverage, recent_arcs="": "p",
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: model_output)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: model_output)
 
     body_md, deltas, arc_keys, _model_run = summarize(
         [_item()], [], "", "claude-opus-5", 300, "high"
@@ -1881,7 +1687,7 @@ def test_summarize_end_to_end_strips_unknown_link_but_keeps_known_one(monkeypatc
     )
     monkeypatch.setattr(
         summarize_mod,
-        "run_claude",
+        "run_codex",
         lambda prompt, model, timeout_seconds, effort: model_output,
     )
 
@@ -1903,7 +1709,7 @@ async def test_summarize_missing_tldr_logs_warning_but_still_ships(monkeypatch, 
     valid_no_tldr = (
         "## Needs attention\nnothing\n\n## Worth knowing\nnothing\n\n## Noise skipped\nnothing"
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: valid_no_tldr)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: valid_no_tldr)
     items = [
         Item("telegram", "1:1", "1", "a", "t", "https://t.me/c/1/1", "2026-07-29T00:00:00+00:00")
     ]
@@ -1927,7 +1733,7 @@ async def test_summarize_with_tldr_no_warning(monkeypatch, caplog):
         "## Worth knowing\n- nothing\n\n"
         "## Noise skipped\n- nothing"
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: with_tldr)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: with_tldr)
     items = [
         Item("telegram", "1:1", "1", "a", "t", "https://t.me/c/1/1", "2026-07-29T00:00:00+00:00")
     ]
@@ -1950,7 +1756,7 @@ async def test_summarize_zero_links_logs_warning_but_still_ships(monkeypatch, ca
         "**TL;DR:** All quiet, nothing worth citing this window.\n\n"
         "## Also this window\n\nJust chatter.\n"
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: no_links)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: no_links)
     items = [
         Item("telegram", "1:1", "1", "a", "t", "https://t.me/c/1/1", "2026-07-29T00:00:00+00:00")
     ]
@@ -1972,7 +1778,7 @@ async def test_summarize_with_links_no_zero_links_warning(monkeypatch, caplog):
         "**TL;DR:** One story mattered.\n\n"
         "## A story\n\nSomething happened[¹](https://t.me/c/1/1).\n"
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: with_link)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: with_link)
     items = [
         Item("telegram", "1:1", "1", "a", "t", "https://t.me/c/1/1", "2026-07-29T00:00:00+00:00")
     ]
@@ -2577,7 +2383,7 @@ def test_summarize_threads_recent_coverage_through_to_build_prompt(monkeypatch):
         return "built prompt"
 
     monkeypatch.setattr(summarize_mod, "build_prompt", fake_build_prompt)
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: _MODEL_OUTPUT)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: _MODEL_OUTPUT)
 
     summarize([_item()], [], "- 3h ago: Some story", "claude-opus-5", 300, "high")
 
@@ -2592,7 +2398,7 @@ def test_summarize_threads_recent_arcs_through_to_build_prompt(monkeypatch):
         return "built prompt"
 
     monkeypatch.setattr(summarize_mod, "build_prompt", fake_build_prompt)
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: _MODEL_OUTPUT)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: _MODEL_OUTPUT)
 
     summarize([_item()], [], "", "claude-opus-5", 300, "high", recent_arcs="- hormuz")
 
@@ -2738,7 +2544,7 @@ def test_summarize_end_to_end_tldr_is_citation_free_and_body_renumbers_from_one(
     )
     monkeypatch.setattr(
         summarize_mod,
-        "run_claude",
+        "run_codex",
         lambda prompt, model, timeout_seconds, effort: model_output,
     )
 
@@ -2758,376 +2564,50 @@ def test_summarize_end_to_end_tldr_is_citation_free_and_body_renumbers_from_one(
     assert "[²](https://known.example/b)" in result
 
 
-# --- run_with_fallbacks ---
+# --- run_model ---
 
 
-_FEDERATION = FederationConfig(
-    rule_id="fdrl_test",
-    organization_id="11111111-2222-3333-4444-555555555555",
-    service_account_id="svac_test",
-    audience="api://11111111-2222-3333-4444-555555555555",
-    tenant_id="99999999-8888-7777-6666-555555555555",
-)
+def test_run_model_returns_output_and_labels_the_model_run():
+    output, model_run = run_model(
+        primary=lambda: "## Topic\n\nbody",
+        primary_model="gpt-6.2-sol",
+        primary_effort="high",
+        validate=validate_output,
+    )
+
+    assert output == "## Topic\n\nbody"
+    assert model_run == ModelRun(model="gpt-6.2-sol", effort="high", fallback=False)
 
 
-def _leg(model: str = "claude-opus-5-5") -> FallbackLeg:
-    return FallbackLeg(model=model, federation=_FEDERATION)
+def test_run_model_propagates_the_primary_exception_unchanged():
+    raised = SafeguardsRefusalError("refused")
+
+    def primary():
+        raise raised
+
+    with pytest.raises(SafeguardsRefusalError) as excinfo:
+        run_model(primary=primary, primary_model="gpt-6.2-sol", primary_effort="high")
+    assert excinfo.value is raised
 
 
-class TestRunWithFallbacks:
-    def test_timeout_reserves_time_for_second_fallback(self, monkeypatch):
-        now = [0.0]
-        monkeypatch.setattr(summarize_mod.time, "monotonic", lambda: now[0])
-        calls = []
-
-        def fake_api(prompt, model, timeout_seconds, federation):
-            calls.append((model, timeout_seconds))
-            if model == "claude-opus-5-5":
-                now[0] += timeout_seconds
-                raise AnthropicApiError("request timed out")
-            now[0] += 30
-            return "## Recovered digest"
-
-        def primary():
-            raise SummarizeError("primary failed")
-
-        monkeypatch.setattr(summarize_mod, "run_anthropic", fake_api)
-        output, model_run = run_with_fallbacks(
-            primary=primary,
-            fallbacks=(_leg("claude-opus-5-5"), _leg("claude-sonnet-5-5")),
-            prompt="p",
-            budget_seconds=180,
-            primary_model="claude-opus-5",
-            primary_effort="high",
-        )
-
-        assert calls == [("claude-opus-5-5", 90), ("claude-sonnet-5-5", 90)]
-        assert output == "## Recovered digest"
-        assert model_run.model == "claude-sonnet-5-5"
-        assert now[0] == 120
-
-    def test_fast_failure_donates_unused_time(self, monkeypatch):
-        now = [0.0]
-        monkeypatch.setattr(summarize_mod.time, "monotonic", lambda: now[0])
-        calls = []
-
-        def fake_api(prompt, model, timeout_seconds, federation):
-            calls.append((model, timeout_seconds))
-            if model == "claude-opus-5-5":
-                now[0] += 10
-                raise AnthropicApiError("request failed")
-            return "## Recovered digest"
-
-        def primary():
-            raise SummarizeError("primary failed")
-
-        monkeypatch.setattr(summarize_mod, "run_anthropic", fake_api)
-        run_with_fallbacks(
-            primary=primary,
-            fallbacks=(_leg("claude-opus-5-5"), _leg("claude-sonnet-5-5")),
-            prompt="p",
-            budget_seconds=180,
-            primary_model="claude-opus-5",
-            primary_effort="high",
-        )
-        assert calls == [("claude-opus-5-5", 90), ("claude-sonnet-5-5", 170)]
-
-    def test_failed_validation_consumes_shared_budget(self, monkeypatch):
-        now = [0.0]
-        monkeypatch.setattr(summarize_mod.time, "monotonic", lambda: now[0])
-        calls = []
-
-        def fake_api(prompt, model, timeout_seconds, federation):
-            calls.append((model, timeout_seconds))
-            return "invalid" if model == "claude-opus-5-5" else "valid"
-
-        def validate(output):
-            if output == "invalid":
-                now[0] += 40
-                raise SummarizeError("invalid output")
-
-        def primary():
-            raise SummarizeError("primary failed")
-
-        monkeypatch.setattr(summarize_mod, "run_anthropic", fake_api)
-        output, _ = run_with_fallbacks(
-            primary=primary,
-            fallbacks=(_leg("claude-opus-5-5"), _leg("claude-sonnet-5-5")),
-            prompt="p",
-            budget_seconds=180,
-            primary_model="claude-opus-5",
-            primary_effort="high",
-            validate=validate,
-        )
-        assert output == "valid"
-        assert calls == [("claude-opus-5-5", 90), ("claude-sonnet-5-5", 140)]
-
-    def test_successful_output_after_deadline_is_rejected(self, monkeypatch):
-        now = [0.0]
-        monkeypatch.setattr(summarize_mod.time, "monotonic", lambda: now[0])
-        calls = []
-
-        def fake_api(prompt, model, timeout_seconds, federation):
-            calls.append(model)
-            return "output"
-
-        def validate(output):
-            now[0] += 180
-
-        def primary():
-            raise SummarizeError("primary failed")
-
-        monkeypatch.setattr(summarize_mod, "run_anthropic", fake_api)
-        with pytest.raises(SummarizeError):
-            run_with_fallbacks(
-                primary=primary,
-                fallbacks=(_leg("claude-opus-5-5"), _leg("claude-sonnet-5-5")),
-                prompt="p",
-                budget_seconds=180,
-                primary_model="claude-opus-5",
-                primary_effort="high",
-                validate=validate,
-            )
-        assert calls == ["claude-opus-5-5"]
-
-    def test_primary_succeeds_legs_never_called(self, monkeypatch):
-        leg_calls = []
-        monkeypatch.setattr(
-            summarize_mod,
-            "run_anthropic",
-            lambda *a, **k: leg_calls.append(a) or "should not be used",
-        )
-
-        result, model_run = run_with_fallbacks(
-            primary=lambda: "primary output",
-            fallbacks=(_leg(),),
-            prompt="p",
-            budget_seconds=180,
-            primary_model="claude-opus-5",
-            primary_effort="high",
-        )
-
-        assert result == "primary output"
-        assert leg_calls == []
-        # The primary served: model_run must be built from primary_model/
-        # primary_effort exactly as passed in, never inferred, with
-        # fallback=False.
-        assert model_run == ModelRun(model="claude-opus-5", effort="high", fallback=False)
-
-    def test_primary_raises_first_leg_serves(self, monkeypatch):
-        def fake_run_anthropic(prompt, model, timeout_seconds, federation):
-            return f"output from {model}"
-
-        monkeypatch.setattr(summarize_mod, "run_anthropic", fake_run_anthropic)
-
-        def boom_primary():
-            raise SummarizeError("claude -p returned empty output")
-
-        result, model_run = run_with_fallbacks(
-            primary=boom_primary,
-            fallbacks=(_leg("claude-opus-5-5"),),
-            prompt="p",
-            budget_seconds=180,
-            primary_model="claude-opus-5",
-            primary_effort="high",
-        )
-
-        assert result == "output from claude-opus-5-5"
-        # A fallback leg served: model_run names THAT leg's own model, at
-        # digest.anthropic_api.EFFORT (never primary_effort), with
-        # fallback=True.
-        assert model_run == ModelRun(model="claude-opus-5-5", effort=EFFORT, fallback=True)
-
-    def test_first_leg_raises_second_leg_serves(self, monkeypatch):
-        def fake_run_anthropic(prompt, model, timeout_seconds, federation):
-            if model == "claude-opus-5-5":
-                raise AnthropicApiError("claude api messages call failed with status 500")
-            return f"output from {model}"
-
-        monkeypatch.setattr(summarize_mod, "run_anthropic", fake_run_anthropic)
-
-        def boom_primary():
-            raise SummarizeError("claude -p returned empty output")
-
-        result, model_run = run_with_fallbacks(
-            primary=boom_primary,
-            fallbacks=(_leg("claude-opus-5-5"), _leg("claude-sonnet-5-5")),
-            prompt="p",
-            budget_seconds=180,
-            primary_model="claude-opus-5",
-            primary_effort="high",
-        )
-
-        assert result == "output from claude-sonnet-5-5"
-        assert model_run == ModelRun(model="claude-sonnet-5-5", effort=EFFORT, fallback=True)
-
-    def test_first_leg_output_fails_validate_second_leg_serves(self, monkeypatch):
-        # A fallback model declining in ordinary prose returns HTTP 200
-        # -- a "successful" call whose output is unusable. validate() must
-        # treat that exactly like a leg that raised, and move on.
-        def fake_run_anthropic(prompt, model, timeout_seconds, federation):
-            if model == "claude-opus-5-5":
-                return "I can't help with that."
-            return "## Real heading\n\nreal content"
-
-        monkeypatch.setattr(summarize_mod, "run_anthropic", fake_run_anthropic)
-
-        def boom_primary():
-            raise SummarizeError("claude -p returned empty output")
-
-        result, model_run = run_with_fallbacks(
-            primary=boom_primary,
-            fallbacks=(_leg("claude-opus-5-5"), _leg("claude-sonnet-5-5")),
-            prompt="p",
-            budget_seconds=180,
-            primary_model="claude-opus-5",
+def test_run_model_rejects_output_that_fails_validation():
+    # A model can decline in prose with a successful exit; validate catches it.
+    with pytest.raises(SummarizeError):
+        run_model(
+            primary=lambda: "I can't help with that.",
+            primary_model="gpt-6.2-sol",
             primary_effort="high",
             validate=validate_output,
         )
 
-        assert result == "## Real heading\n\nreal content"
-        assert model_run == ModelRun(model="claude-sonnet-5-5", effort=EFFORT, fallback=True)
 
-    def test_all_legs_fail_raises_summarize_error_naming_each_model_and_type(self, monkeypatch):
-        def fake_run_anthropic(prompt, model, timeout_seconds, federation):
-            raise AnthropicApiError("claude api messages call failed with status 500")
-
-        monkeypatch.setattr(summarize_mod, "run_anthropic", fake_run_anthropic)
-
-        def boom_primary():
-            raise SummarizeError("claude -p returned empty output, prompt was SECRET-PROMPT-TEXT")
-
-        with pytest.raises(SummarizeError) as exc_info:
-            run_with_fallbacks(
-                primary=boom_primary,
-                fallbacks=(_leg("claude-opus-5-5"), _leg("claude-sonnet-5-5")),
-                prompt="the prompt containing SECRET-PROMPT-TEXT",
-                budget_seconds=180,
-                primary_model="claude-opus-5",
-                primary_effort="high",
-            )
-
-        message = str(exc_info.value)
-        assert "claude-opus-5-5: AnthropicApiError" in message
-        assert "claude-sonnet-5-5: AnthropicApiError" in message
-        assert "SECRET-PROMPT-TEXT" not in message
-        # Chained from the LAST leg's own exception.
-        assert isinstance(exc_info.value.__cause__, AnthropicApiError)
-
-    def test_empty_fallbacks_reraises_the_exact_primary_exception_object(self):
-        the_original = SummarizeError("claude -p returned empty output")
-
-        def boom_primary():
-            raise the_original
-
-        with pytest.raises(SummarizeError) as exc_info:
-            run_with_fallbacks(
-                primary=boom_primary,
-                fallbacks=(),
-                prompt="p",
-                budget_seconds=180,
-                primary_model="claude-opus-5",
-                primary_effort="high",
-            )
-
-        assert exc_info.value is the_original
-
-    def test_slow_first_leg_leaves_second_leg_skipped_for_insufficient_budget(self, monkeypatch):
-        # start=0.0, leg 1's remaining-budget check also reads 0.0 (full
-        # 180s available, so leg 1 is attempted), then leg 1's own call
-        # "takes" a long time -- by the time leg 2's remaining-budget check
-        # runs, only 10s of the 180s budget is left (< the 15s minimum), so
-        # leg 2 must be skipped rather than attempted.
-        times = iter([0.0, 0.0, 170.0])
-        monkeypatch.setattr(summarize_mod.time, "monotonic", lambda: next(times))
-
-        leg_calls = []
-
-        def fake_run_anthropic(prompt, model, timeout_seconds, federation):
-            leg_calls.append(model)
-            raise AnthropicApiError("claude api messages call failed with status 500")
-
-        monkeypatch.setattr(summarize_mod, "run_anthropic", fake_run_anthropic)
-
-        def boom_primary():
-            raise SummarizeError("claude -p returned empty output")
-
-        with pytest.raises(SummarizeError) as exc_info:
-            run_with_fallbacks(
-                primary=boom_primary,
-                fallbacks=(_leg("claude-opus-5-5"), _leg("claude-sonnet-5-5")),
-                prompt="p",
-                budget_seconds=180,
-                primary_model="claude-opus-5",
-                primary_effort="high",
-            )
-
-        assert leg_calls == ["claude-opus-5-5"]
-        assert "claude-sonnet-5-5: skipped" in str(exc_info.value)
-
-    def test_a_timing_out_primary_still_gets_the_full_fallback_budget(self, monkeypatch):
-        # REGRESSION (bug found in review, before this feature ever shipped):
-        # the shared budget clock must start when the PRIMARY FAILS, not when
-        # run_with_fallbacks is entered. With the clock above the `try`, the
-        # primary's own runtime was charged against the fallbacks' budget --
-        # and in production that silently disabled the chain for the failure
-        # mode it most needs to cover, because CLAUDE_TIMEOUT_SECONDS is 600
-        # against a FALLBACK_TIMEOUT_SECONDS of 180: `180 - 600` is negative,
-        # so EVERY leg was skipped as "budget exhausted" without one request
-        # being sent.
-        #
-        # The clock is a mutable "now" the PRIMARY itself advances by 600s
-        # before raising -- which is precisely how the bug manifested, and
-        # something a fixed monotonic() sequence cannot express (with the fix
-        # in place, monotonic is not called at all until the primary has
-        # already failed).
-        now = [1000.0]
-        monkeypatch.setattr(summarize_mod.time, "monotonic", lambda: now[0])
-
-        leg_calls = []
-
-        def fake_run_anthropic(prompt, model, timeout_seconds, federation):
-            leg_calls.append((model, timeout_seconds))
-            return "## Fallback briefing"
-
-        monkeypatch.setattr(summarize_mod, "run_anthropic", fake_run_anthropic)
-
-        def timing_out_primary():
-            now[0] += 600.0  # CLAUDE_TIMEOUT_SECONDS in production
-            raise SummarizeError("claude -p timed out after 600s")
-
-        output, model_run = run_with_fallbacks(
-            primary=timing_out_primary,
-            fallbacks=(_leg("claude-opus-5-5"), _leg("claude-sonnet-5-5")),
-            prompt="p",
-            budget_seconds=180,
-            primary_model="claude-opus-5",
-            primary_effort="high",
-        )
-
-        assert output == "## Fallback briefing"
-        assert leg_calls == [("claude-opus-5-5", 90)]
-        assert model_run == ModelRun(model="claude-opus-5-5", effort=EFFORT, fallback=True)
-
-    def test_fallback_serving_logs_a_warning(self, monkeypatch, caplog):
-        monkeypatch.setattr(
-            summarize_mod, "run_anthropic", lambda *a, **k: "output from the fallback"
-        )
-
-        def boom_primary():
-            raise SummarizeError("claude -p returned empty output")
-
-        with caplog.at_level("WARNING"):
-            run_with_fallbacks(
-                primary=boom_primary,
-                fallbacks=(_leg("claude-opus-5-5"),),
-                prompt="p",
-                budget_seconds=180,
-                primary_model="claude-opus-5",
-                primary_effort="high",
-            )
-
-        assert any("claude-opus-5-5" in r.message for r in caplog.records)
+def test_model_run_fallback_defaults_to_false_and_stays_in_the_stored_shape():
+    # The site and older rows read `fallback`; nothing sets it True any more.
+    assert dataclasses.asdict(ModelRun(model="gpt-6.2-sol", effort="high")) == {
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "fallback": False,
+    }
 
 
 # --- build_prompt with an explicit template ---
@@ -3369,7 +2849,7 @@ def _stub_model(monkeypatch, output: str) -> None:
         lambda items, failed_sources, recent_coverage, recent_arcs="": "p",
     )
     monkeypatch.setattr(
-        summarize_mod, "run_claude", lambda prompt, model, timeout_seconds, effort: output
+        summarize_mod, "run_codex", lambda prompt, model, timeout_seconds, effort: output
     )
 
 

@@ -137,9 +137,12 @@ What guarantees that two runs never overlap:
 ### Container shape
 
 - `Dockerfile` builds a non-root (`uid 1000`) image with Python 3.14,
-  `uv`-managed dependencies, Node.js + the pinned Claude Code CLI. The CLI is
-  pinned in `Dockerfile` and bumped there; subscription authentication is
-  preserved (`CLAUDE_CODE_OAUTH_TOKEN`, from Key Vault).
+  `uv`-managed dependencies, Node.js + the pinned Codex CLI. The CLI is
+  pinned in `Dockerfile` and bumped by Renovate. The login is not an
+  environment variable: a job that calls the model restores it from the Key
+  Vault secret `digest-codex-auth` into `CODEX_HOME` at run time and stores a
+  changed file back before it releases the state lease
+  ([ADR 16](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)).
 - The Container Apps job runs `python -m digest.cloud_run JOB`; there is no
   server process and no exposed port. The image's own `ENTRYPOINT` is
   `python -m digest`, which `compose.yml` uses locally.

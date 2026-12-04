@@ -128,8 +128,8 @@ def main() -> int:
 
         try:
             body_md = summarize_daily(
-                rows, allowed, cfg.anthropic_model, cfg.claude_timeout_seconds,
-                cfg.claude_effort, now=boundary,
+                rows, allowed, cfg.codex_model, cfg.codex_timeout_seconds,
+                cfg.codex_effort, now=boundary,
             )
         except SummarizeError as exc:
             failed += 1
@@ -139,7 +139,7 @@ def main() -> int:
         body_md_hu = None
         if cfg.translate_hu_enabled:
             body_md_hu = translate_digest(
-                body_md, allowed, cfg.translate_model, cfg.claude_timeout_seconds
+                body_md, allowed, cfg.translate_model, cfg.codex_timeout_seconds
             )
 
         cur = conn.execute(

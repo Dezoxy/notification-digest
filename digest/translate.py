@@ -1,10 +1,10 @@
-"""Builds the Hungarian translation prompt and invokes the Claude CLI.
+"""Builds the Hungarian translation prompt and invokes the Codex CLI.
 
 A thin sibling of digest/summarize.py, kept as its own module rather than
 folded into that one: translation is a distinct, optional, soft-failing
 PRODUCTION step (see translate_digest's docstring) with its own prompt
 contract (prompts/translate-hu.md), not another summarization concern. It
-reuses summarize.py's `run_claude`, `validate_output`, and
+reuses summarize.py's `run_codex`, `validate_output`, and
 `enforce_link_allowlist` rather than re-implementing any of them -- the
 translated output is still "briefing markdown that must have a real `## `
 heading" and "a markdown document whose links must be checked for
@@ -16,17 +16,16 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 from dataclasses import replace
 from pathlib import Path
 
 from digest.summarize import (
-    FallbackLeg,
     ModelRun,
     SafeguardsRefusalError,
     enforce_link_allowlist,
-    run_claude,
-    run_with_fallbacks,
+    run_codex,
+    run_model,
     validate_output,
 )
 
@@ -111,8 +110,6 @@ def translate_digest(
     model: str,
     timeout_seconds: int,
     fallback_model: str | None = None,
-    fallbacks: Sequence[FallbackLeg] = (),
-    fallback_budget_seconds: int = 180,
     effort: str = _TRANSLATE_EFFORT_DEFAULT,
 ) -> tuple[str, ModelRun] | None:
     """Translate a validated English digest to Hungarian. Never raises; None on any failure.
@@ -126,7 +123,7 @@ def translate_digest(
     digest stays English-only, forever" -- there is no retry mechanism, on
     purpose: unlike a transient SMTP or HTTP failure, a rerun of the exact
     same prompt against the exact same model has no natural convergence
-    guarantee (nothing about a second `claude -p` call makes it more likely
+    guarantee (nothing about a second model call makes it more likely
     to produce valid output than the first), so retrying would just spend
     another model call per attempt for no expected improvement in odds. And
     the failure mode is genuinely cosmetic, not a lost delivery: the site
@@ -137,25 +134,17 @@ def translate_digest(
     digest would be a real gap in the record.
 
     That "no retry, no convergence guarantee" rationale explicitly does NOT
-    apply to `fallback_model`: live incident (digests 20 and 60,
-    2026-08-01) showed `model` (TRANSLATE_MODEL, typically the "sonnet"
-    alias resolving to the newest Sonnet) can deterministically REFUSE a
-    security-heavy digest's content, because that model ships a real-time
-    safety classifier the content trips (see
-    digest/summarize.py's `SafeguardsRefusalError`). A same-model retry
-    against that exact refusal genuinely has zero expected improvement in
-    odds, which is exactly why `run_claude` is not simply called twice with
-    `model` here -- but `fallback_model` is a DIFFERENT model, one without
-    that classifier, so its odds of succeeding on the identical content are
-    independent of the first call's outcome, not a repeat of the same
-    doomed bet. Translation needs no frontier capability -- it is a
-    faithful structural rewrite, not an editorial judgment call (see
-    `_TRANSLATE_EFFORT_DEFAULT`'s own comment) -- so falling back to an older Sonnet
-    is an acceptable quality trade for keeping the Hungarian channel alive
-    on content the primary model won't touch.
+    apply to `fallback_model`. A refusal is deterministic for a given
+    (content, model) pair (see digest/summarize.py's
+    `SafeguardsRefusalError`), so a same-model retry has zero expected
+    improvement -- which is why `run_codex` is not simply called twice with
+    `model` here. `fallback_model` is a DIFFERENT model, so its odds on the
+    identical content are independent of the first call's outcome. By
+    default it is the main model (TRANSLATE_MODEL_FALLBACK), one refused
+    translation away from the cheaper translate tier.
 
     Pipeline: build the prompt (`build_translate_prompt`), run it through
-    `claude -p` at `effort` (TRANSLATE_EFFORT via digest/main.py, default
+    `codex exec` at `effort` (TRANSLATE_EFFORT via digest/main.py, default
     `high` -- see `_TRANSLATE_EFFORT_DEFAULT`'s comment for the history
     behind that default), then apply the IDENTICAL two-stage
     contract enforcement digest/summarize.py's `summarize()` applies to the
@@ -178,14 +167,14 @@ def translate_digest(
     WARNING is logged (naming both models -- these are operator config, a
     handful of fixed model-alias strings, not scraped content, so logging
     them carries none of the secrecy concern the rest of this pipeline's
-    error paths are built around) and `run_claude` is called a second time
+    error paths are built around) and `run_codex` is called a second time
     with `fallback_model`, the identical prompt/timeout_seconds/effort. Any
     failure of that fallback call -- another refusal, a timeout, a
     validation failure, anything -- falls straight through to the same
     broad `except Exception` below and returns `None`, exactly like a
     single-attempt failure always has.
 
-    `run_claude`'s own failure (a non-zero exit, empty stdout, or a timeout)
+    `run_codex`'s own failure (a non-zero exit, empty stdout, or a timeout)
     and `validate_output`'s failure both raise `SummarizeError` (of which
     `SafeguardsRefusalError` is a subclass), but the catch below is
     deliberately broader than that one type -- see its inline comment: the
@@ -205,46 +194,20 @@ def translate_digest(
     the digest's REAL final shape, not a shape still carrying an artifact
     from the fencing defense.
 
-    `fallbacks` (default `()`, matching every existing direct call and
-    test) is this translation's own Claude API chain, on the LIGHT tier
-    (`Config.fallback_light_models`, the same tier `generate_arc_context`
-    uses -- see digest/main.py's `_fallback_legs`): translation is a
-    mechanical rewrite, not editorial judgment (`_TRANSLATE_EFFORT_DEFAULT`'s
-    own comment), so it does not need the heavier editorial-tier models
-    `summarize`/`summarize_daily`/etc. fall back to. `fallback_budget_seconds`
-    (default 180) is the SHARED wall-clock budget every leg of THAT chain
-    draws from together -- see digest/summarize.py's `run_with_fallbacks`
-    for the full mechanics. The primary closure passed to it is the
-    EXISTING two-step call above (`model`, then -- on a
-    `SafeguardsRefusalError` specifically -- `fallback_model`) UNCHANGED: that
-    is a CLI-to-CLI retry this function has always done on its own,
-    orthogonal to retrying the prompt over the Claude API, so it stays exactly
-    where it was, just wrapped in one more layer of retry rather than
-    replaced by it. Because this whole
-    function's own `except Exception` below still catches anything
-    `run_with_fallbacks` itself ultimately raises (every leg, Claude API
-    included, exhausted) and soft-fails to English-only, `fallbacks` can
-    only ever IMPROVE this function's odds of producing a Hungarian digest
-    -- it can never turn a translation that would have succeeded before
-    this feature existed into one that now fails the run, matching this
-    function's own "never raises" contract exactly as it always has.
-
     Returns `(body_md_hu, model_run)`, NOT a bare string, on success -- see
-    `run_with_fallbacks`' own docstring (point 6) for why `model_run` (a
-    `digest.summarize.ModelRun`) exists at all and how it's normally built.
-    THIS function's `model_run` needs one correction `run_with_fallbacks`
+    `ModelRun`'s own docstring for what `model_run` records.
+    THIS function's `model_run` needs one correction `run_model`
     itself cannot make: `_primary` below is ITSELF a two-step retry (`model`,
     then -- on a `SafeguardsRefusalError` -- `fallback_model`), so a
-    primary-path success (`model_run.fallback is False`) does not always
-    mean `model` produced the output -- it can just as well mean
-    `fallback_model` did, if the SAME-PROVIDER retry inside `_primary` is
-    what actually succeeded. `run_with_fallbacks` has no visibility into
-    that inner retry at all (point 1 of its own docstring: `primary` is an
-    opaque closure), so this function tracks which of the two actually ran
+    success does not always mean `model` produced the output -- it can
+    just as well mean `fallback_model` did, if the retry inside `_primary`
+    is what actually succeeded. `run_model` has no visibility into that
+    inner retry (`primary` is an opaque closure), so this function tracks
+    which of the two actually ran
     itself (`served_model`, mutated by `_primary` via `nonlocal`) and
     corrects `model_run.model` after the call, via `dataclasses.replace`,
-    whenever the primary path served but the model that served isn't the
-    one `run_with_fallbacks` was told to label it with. digest/main.py's
+    whenever the model that served isn't the one `run_model` was told to
+    label it with. digest/main.py's
     `_deliver`/`run_daily`/`run_weekly` persist the corrected result
     unchanged (`create_digest`'s `provenance` column).
     """
@@ -253,8 +216,8 @@ def translate_digest(
         prompt = build_translate_prompt(body_md)
 
         # Mutated by `_primary` below (via `nonlocal`) the moment the
-        # SAME-PROVIDER `fallback_model` retry actually runs -- see this
-        # function's own docstring for why `run_with_fallbacks` cannot see
+        # `fallback_model` retry actually runs -- see this
+        # function's own docstring for why `run_model` cannot see
         # or report this on its own, and why this function corrects
         # `model_run.model` against it after the call returns.
         served_model = model
@@ -262,24 +225,20 @@ def translate_digest(
         def _primary() -> str:
             nonlocal served_model
             try:
-                return run_claude(prompt, model, timeout_seconds, effort=effort)
+                return run_codex(prompt, model, timeout_seconds, effort=effort)
             except SafeguardsRefusalError:
                 if not fallback_model:
                     raise
                 logger.warning(
-                    "translate_digest: %s refused by the API safety classifier; "
-                    "retrying with fallback model %s",
+                    "translate_digest: %s refused the content; retrying with fallback model %s",
                     model,
                     fallback_model,
                 )
                 served_model = fallback_model
-                return run_claude(prompt, fallback_model, timeout_seconds, effort=effort)
+                return run_codex(prompt, fallback_model, timeout_seconds, effort=effort)
 
-        output, model_run = run_with_fallbacks(
+        output, model_run = run_model(
             primary=_primary,
-            fallbacks=fallbacks,
-            prompt=prompt,
-            budget_seconds=fallback_budget_seconds,
             primary_model=model,
             primary_effort=effort,
             validate=validate_output,
@@ -293,12 +252,12 @@ def translate_digest(
         logger.warning("translate_digest: translation failed: %s", type(exc).__name__)
         return None
 
-    if not model_run.fallback and model_run.model != served_model:
-        # `run_with_fallbacks` labeled the primary path with `model` (the
+    if model_run.model != served_model:
+        # `run_model` labeled the call with `model` (the
         # only identity it was told about), but `_primary`'s own inner
         # safeguards-refusal retry is what actually served this call -- fix
         # the label up to the model that really produced `output`. See this
-        # function's own docstring for the full "why run_with_fallbacks
+        # function's own docstring for the full "why run_model
         # can't do this itself" reasoning.
         model_run = replace(model_run, model=served_model)
 

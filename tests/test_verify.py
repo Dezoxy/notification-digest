@@ -1,17 +1,15 @@
-import json
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import pytest
 
 import digest.verify as verify_mod
+from digest.codex_cli import CodexError, CodexResult
 from digest.summarize import SummarizeError
 from digest.verify import (
     VerificationUnavailable,
     build_verify_prompt,
     normalize_url,
-    parse_verify_transcript,
-    run_claude_verify,
+    run_codex_verify,
     verify_daily,
     widen_allowed_urls,
 )
@@ -118,311 +116,55 @@ def test_widen_allowed_urls_never_widens_from_existing_urls_alone():
     assert widened == {"https://example.com/x/"}
 
 
-# --- parse_verify_transcript ---
-
-
-def _assistant_tool_use(name, tool_input, tool_use_id="toolu_1"):
-    return {
-        "type": "assistant",
-        "message": {
-            "role": "assistant",
-            "content": [{"type": "tool_use", "id": tool_use_id, "name": name, "input": tool_input}],
-        },
-    }
-
-
-def _assistant_text(text):
-    return {
-        "type": "assistant",
-        "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
-    }
-
-
-def _result(text, is_error=False):
-    return {"type": "result", "subtype": "success", "is_error": is_error, "result": text}
-
-
-def _jsonl(*records) -> str:
-    return "\n".join(json.dumps(r) for r in records)
-
-
-def test_parse_verify_transcript_happy_path_extracts_webfetch_urls_only():
-    stdout = _jsonl(
-        {"type": "system", "subtype": "init"},
-        _assistant_tool_use("WebSearch", {"query": "some story"}),
-        {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result"}]}},
-        _assistant_tool_use("WebFetch", {"url": "https://a.example/1", "prompt": "summarize"}),
-        _assistant_tool_use("WebFetch", {"url": "https://b.example/2", "prompt": "summarize"}),
-        _assistant_text("Final verified brief text."),
-        _result("Final verified brief text."),
-    )
-
-    text, visited = parse_verify_transcript(stdout)
-
-    assert text == "Final verified brief text."
-    assert visited == ["https://a.example/1", "https://b.example/2"]
-
-
-def test_parse_verify_transcript_dedupes_repeated_webfetch_urls_preserving_order():
-    stdout = _jsonl(
-        _assistant_tool_use("WebFetch", {"url": "https://a.example/1"}),
-        _assistant_tool_use("WebFetch", {"url": "https://b.example/2"}),
-        _assistant_tool_use("WebFetch", {"url": "https://a.example/1"}),
-        _result("text"),
-    )
-
-    _text, visited = parse_verify_transcript(stdout)
-
-    assert visited == ["https://a.example/1", "https://b.example/2"]
-
-
-def test_parse_verify_transcript_ignores_websearch_result_urls():
-    # WebSearch returns candidate links, never "provably fetched" ones -- see
-    # parse_verify_transcript's own docstring for why only WebFetch counts.
-    stdout = _jsonl(
-        _assistant_tool_use("WebSearch", {"query": "x"}),
-        {
-            "type": "user",
-            "message": {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "tool_result",
-                        "content": 'Links: [{"url":"https://search-result.example/x"}]',
-                    }
-                ],
-            },
-        },
-        _result("text"),
-    )
-
-    _text, visited = parse_verify_transcript(stdout)
-
-    assert visited == []
-    assert "https://search-result.example/x" not in visited
-
-
-def test_parse_verify_transcript_never_extracts_urls_from_model_prose():
-    stdout = _jsonl(
-        _assistant_tool_use("WebFetch", {"url": "https://real-fetch.example/a"}),
-        _assistant_text("See also https://prose-only.example/b for more."),
-        _result("Final text mentions https://prose-only.example/b too."),
-    )
-
-    _text, visited = parse_verify_transcript(stdout)
-
-    assert visited == ["https://real-fetch.example/a"]
-    assert "https://prose-only.example/b" not in visited
-
-
-def test_parse_verify_transcript_empty_stdout_raises_verification_unavailable():
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript("   \n  \n")
-
-
-def test_parse_verify_transcript_non_json_line_raises_verification_unavailable():
-    stdout = "not json at all\n" + _jsonl(_result("text"))
-
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript(stdout)
-
-
-def test_parse_verify_transcript_missing_result_record_raises_verification_unavailable():
-    stdout = _jsonl(_assistant_text("hi"))
-
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript(stdout)
-
-
-def test_parse_verify_transcript_two_result_records_raises_verification_unavailable():
-    stdout = _jsonl(_result("first"), _result("second"))
-
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript(stdout)
-
-
-def test_parse_verify_transcript_is_error_true_raises_verification_unavailable():
-    stdout = _jsonl(_result("text", is_error=True))
-
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript(stdout)
-
-
-def test_parse_verify_transcript_blank_result_text_raises_verification_unavailable():
-    stdout = _jsonl(_result("   "))
-
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript(stdout)
-
-
-def test_parse_verify_transcript_result_field_missing_raises_verification_unavailable():
-    stdout = _jsonl({"type": "result", "is_error": False})
-
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript(stdout)
-
-
-def test_parse_verify_transcript_assistant_message_not_a_dict_raises():
-    stdout = _jsonl({"type": "assistant", "message": "not a dict"}, _result("text"))
-
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript(stdout)
-
-
-def test_parse_verify_transcript_assistant_content_not_a_list_raises():
-    stdout = _jsonl({"type": "assistant", "message": {"content": "not a list"}}, _result("text"))
-
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript(stdout)
-
-
-def test_parse_verify_transcript_webfetch_input_not_a_dict_raises():
-    stdout = _jsonl(
-        {
-            "type": "assistant",
-            "message": {"content": [{"type": "tool_use", "name": "WebFetch", "input": "oops"}]},
-        },
-        _result("text"),
-    )
-
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript(stdout)
-
-
-def test_parse_verify_transcript_webfetch_missing_url_raises():
-    stdout = _jsonl(_assistant_tool_use("WebFetch", {"prompt": "no url key here"}), _result("text"))
-
-    with pytest.raises(VerificationUnavailable):
-        parse_verify_transcript(stdout)
-
-
-def test_parse_verify_transcript_ignores_non_assistant_record_types():
-    stdout = _jsonl(
-        {"type": "system", "subtype": "hook_started", "arbitrary": "shape"},
-        {"type": "rate_limit_event", "rate_limit_info": {}},
-        _assistant_tool_use("WebFetch", {"url": "https://a.example/1"}),
-        _result("text"),
-    )
-
-    _text, visited = parse_verify_transcript(stdout)
-
-    assert visited == ["https://a.example/1"]
-
-
-def test_parse_verify_transcript_ignores_non_tool_use_content_blocks():
-    stdout = _jsonl(
-        {
-            "type": "assistant",
-            "message": {
-                "content": [
-                    {"type": "thinking", "thinking": ""},
-                    {"type": "text", "text": "hi"},
-                ]
-            },
-        },
-        _result("text"),
-    )
-
-    _text, visited = parse_verify_transcript(stdout)
-
-    assert visited == []
-
-
-# --- run_claude_verify ---
-
-
-def _fake_completed(returncode=0, stdout="", stderr=""):
-    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
-
-
-def test_run_claude_verify_builds_expected_argv(monkeypatch):
+# --- run_codex_verify ---
+# Event parsing, including which web events count as an opened page, is
+# tests/test_codex_cli.py's subject.
+
+
+def test_run_codex_verify_enables_web_search_and_returns_text_and_opened_urls(monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("CODEX_HOME", "/private/codex")
+    monkeypatch.setenv("TG_SESSION", "telegram-session-secret")
     captured = {}
 
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = cmd
-        captured["kwargs"] = kwargs
-        return _fake_completed(stdout=_jsonl(_result("verified text")))
+    def fake_run_exec(prompt, model, timeout_seconds, effort, env, **kwargs):
+        captured.update(prompt=prompt, model=model, effort=effort, env=env, **kwargs)
+        return CodexResult(
+            text="## Verified", opened_urls=("https://a.example/1", "https://b.example/2")
+        )
 
-    monkeypatch.setattr(verify_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(verify_mod, "run_exec", fake_run_exec)
 
-    text, visited = run_claude_verify(
-        "the prompt", model="claude-opus-5", timeout_seconds=600, effort="high"
-    )
+    text, visited = run_codex_verify("the prompt", "gpt-6.2-sol", 600, "high")
 
-    assert text == "verified text"
-    assert visited == []
-    assert captured["cmd"] == [
-        "claude",
-        "-p",
-        "--model",
-        "claude-opus-5",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--tools",
-        "WebSearch,WebFetch",
-        "--permission-mode",
-        "bypassPermissions",
-        "--effort",
-        "high",
-    ]
-    assert captured["kwargs"]["input"] == "the prompt"
-    assert captured["kwargs"]["timeout"] == 600
-    assert captured["kwargs"]["encoding"] == "utf-8"
+    assert text == "## Verified"
+    assert visited == ["https://a.example/1", "https://b.example/2"]
+    # The only call in the codebase that turns the web tool on.
+    assert captured["web_search"] is True
+    assert captured["env"]["CODEX_HOME"] == "/private/codex"
+    assert "TG_SESSION" not in captured["env"]
 
 
-def test_run_claude_verify_env_is_scrubbed_of_secrets(monkeypatch):
-    monkeypatch.setenv("TG_SESSION", "super-secret-session-string")
-    monkeypatch.setenv("SMTP_PASSWORD", "super-secret-smtp-password")
+def test_run_codex_verify_failure_raises_verification_unavailable_without_content(monkeypatch):
+    def fake_run_exec(*args, **kwargs):
+        raise CodexError("timeout", "timed out after 600s")
 
-    captured = {}
+    monkeypatch.setattr(verify_mod, "run_exec", fake_run_exec)
 
-    def fake_run(cmd, **kwargs):
-        captured["kwargs"] = kwargs
-        return _fake_completed(stdout=_jsonl(_result("text")))
-
-    monkeypatch.setattr(verify_mod.subprocess, "run", fake_run)
-
-    run_claude_verify("prompt", model="m", timeout_seconds=60, effort="high")
-
-    env = captured["kwargs"]["env"]
-    leaked = [k for k in env if k.startswith(("TG_", "SMTP_"))]
-    assert leaked == []
+    with pytest.raises(VerificationUnavailable) as excinfo:
+        run_codex_verify("SECRET-DRAFT-CONTENT", "gpt-6.2-sol", 600, "high")
+    assert "timeout" in str(excinfo.value)
+    assert "SECRET-DRAFT-CONTENT" not in str(excinfo.value)
+    assert not isinstance(excinfo.value, SummarizeError)
+    assert excinfo.value.__cause__ is None
 
 
-def test_run_claude_verify_timeout_raises_verification_unavailable(monkeypatch):
-    import subprocess as real_subprocess
-
-    def fake_run(cmd, **kwargs):
-        raise real_subprocess.TimeoutExpired(cmd=cmd, timeout=60)
-
-    monkeypatch.setattr(verify_mod.subprocess, "run", fake_run)
-
-    with pytest.raises(VerificationUnavailable, match="timed out"):
-        run_claude_verify("prompt", model="m", timeout_seconds=60, effort="high")
-
-
-def test_run_claude_verify_nonzero_exit_raises_verification_unavailable_without_content(
-    monkeypatch,
-):
-    def fake_run(cmd, **kwargs):
-        return _fake_completed(returncode=1, stdout="", stderr="SECRET_STDERR_MARKER_12345")
-
-    monkeypatch.setattr(verify_mod.subprocess, "run", fake_run)
-
-    with pytest.raises(VerificationUnavailable) as exc_info:
-        run_claude_verify("prompt", model="m", timeout_seconds=60, effort="high")
-
-    assert "SECRET_STDERR_MARKER_12345" not in str(exc_info.value)
-
-
-def test_run_claude_verify_delegates_transcript_parsing_and_propagates_failure(monkeypatch):
+def test_run_codex_verify_nothing_opened_is_not_a_failure(monkeypatch):
     monkeypatch.setattr(
-        verify_mod.subprocess, "run", lambda cmd, **k: _fake_completed(stdout="not json")
+        verify_mod, "run_exec", lambda *args, **kwargs: CodexResult(text="## Unchanged")
     )
 
-    with pytest.raises(VerificationUnavailable):
-        run_claude_verify("prompt", model="m", timeout_seconds=60, effort="high")
+    assert run_codex_verify("prompt", "gpt-6.2-sol", 600, "high") == ("## Unchanged", [])
 
 
 # --- build_verify_prompt ---
@@ -469,7 +211,7 @@ def test_verify_daily_success_returns_repaired_text_and_widened_urls(monkeypatch
     def fake_run_claude_verify(prompt, model, timeout_seconds, effort):
         return _VALID_VERIFIED_OUTPUT, ["https://fetched.example/x"]
 
-    monkeypatch.setattr(verify_mod, "run_claude_verify", fake_run_claude_verify)
+    monkeypatch.setattr(verify_mod, "run_codex_verify", fake_run_claude_verify)
 
     text, widened = verify_daily(
         "## An arc\n\nDetails.\n",
@@ -489,7 +231,7 @@ def test_verify_daily_propagates_verification_unavailable(monkeypatch):
     def boom(*a, **k):
         raise VerificationUnavailable("cli failure")
 
-    monkeypatch.setattr(verify_mod, "run_claude_verify", boom)
+    monkeypatch.setattr(verify_mod, "run_codex_verify", boom)
 
     with pytest.raises(VerificationUnavailable):
         verify_daily(
@@ -504,7 +246,7 @@ def test_verify_daily_propagates_verification_unavailable(monkeypatch):
 
 def test_verify_daily_propagates_summarize_error_on_contract_failure(monkeypatch):
     monkeypatch.setattr(
-        verify_mod, "run_claude_verify", lambda *a, **k: ("no real heading here", [])
+        verify_mod, "run_codex_verify", lambda *a, **k: ("no real heading here", [])
     )
 
     with pytest.raises(SummarizeError):
@@ -524,7 +266,7 @@ def test_verify_daily_strips_uncited_hallucinated_links(monkeypatch):
         "Known[¹](https://known.example/a) and "
         "hallucinated[¹](https://attacker.example/phish).\n"
     )
-    monkeypatch.setattr(verify_mod, "run_claude_verify", lambda *a, **k: (output, []))
+    monkeypatch.setattr(verify_mod, "run_codex_verify", lambda *a, **k: (output, []))
 
     text, _widened = verify_daily(
         "## Draft\n",
@@ -545,7 +287,7 @@ def test_verify_daily_widened_allowlist_permits_a_verifier_cited_url(monkeypatch
     output = "## Arc\n\nCorroborated[¹](https://fetched.example/report).\n"
     monkeypatch.setattr(
         verify_mod,
-        "run_claude_verify",
+        "run_codex_verify",
         lambda *a, **k: (output, ["https://fetched.example/report"]),
     )
 
@@ -565,7 +307,7 @@ def test_verify_daily_widened_allowlist_permits_a_verifier_cited_url(monkeypatch
 def test_verify_daily_reverses_backtick_escape_in_output(monkeypatch):
     monkeypatch.setattr(
         verify_mod,
-        "run_claude_verify",
+        "run_codex_verify",
         lambda *a, **k: ("## Section\n\nSome \\u0060code\\u0060 snippet.\n", []),
     )
 

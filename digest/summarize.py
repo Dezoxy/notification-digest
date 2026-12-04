@@ -1,8 +1,8 @@
-"""Builds the summarization prompt and invokes the Claude CLI.
+"""Builds the summarization prompt and invokes the Codex CLI.
 
-See PLAN.md §4.4 and §5. The `claude` CLI authenticates via the owner's
-persisted Max-subscription login (CLAUDE_CONFIG_DIR) -- no API key, no SDK
-dependency here, just a subprocess call.
+See PLAN.md §4.4 and §5. `codex exec` authenticates with the owner's ChatGPT
+subscription login (`auth.json` in CODEX_HOME) -- no API key, no SDK
+dependency here, just a subprocess call (digest/codex_cli.py).
 """
 
 from __future__ import annotations
@@ -11,17 +11,13 @@ import itertools
 import json
 import logging
 import re
-import subprocess
-import tempfile
-import time
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from digest.anthropic_api import EFFORT as FALLBACK_EFFORT
-from digest.anthropic_api import FederationConfig, run_anthropic
-from digest.config import claude_subprocess_env
+from digest.codex_cli import CodexError, run_exec
+from digest.config import codex_subprocess_env
 from digest.state import Item
 
 logger = logging.getLogger(__name__)
@@ -58,7 +54,7 @@ _MAX_PROMPT_BYTES = 300_000
 
 
 class SummarizeError(Exception):
-    """Raised when the Claude CLI fails to produce a usable digest.
+    """Raised when the Codex CLI fails to produce a usable digest.
 
     Messages must stay short and must never include the prompt (which
     contains scraped Telegram/X message content).
@@ -66,21 +62,18 @@ class SummarizeError(Exception):
 
 
 class SafeguardsRefusalError(SummarizeError):
-    """Raised when the CLI's non-zero exit was an API-side safety-classifier refusal.
+    """Raised when the model call failed because the provider refused the content.
 
-    Distinct from the generic SummarizeError a non-zero exit otherwise
-    raises: live incident (digests 20 and 60, 2026-08-01, verified by manual
-    reproduction against `claude` CLI 2.1.220) showed a security-heavy
-    digest can trip the target model's real-time safety classifier
-    ("Sonnet 5's safeguards flagged this message"), and that refusal is
-    DETERMINISTIC for a given (content, model) pair -- retrying the exact
-    same model against the exact same prompt can never succeed, so a caller
-    catching this specifically (rather than the generic SummarizeError) can
-    skip straight to a different model instead of wasting a call on a
-    same-model retry. A different model -- in particular one that predates
-    that classifier -- has independent odds and may well succeed on the
-    identical content; see digest/translate.py's translate_digest for the
-    caller that acts on this distinction.
+    Distinct from the generic SummarizeError because a refusal is
+    deterministic for a given (content, model) pair: retrying the same model
+    against the same prompt cannot succeed, so a caller that catches this
+    specifically can go straight to a different model. digest/translate.py's
+    translate_digest is the caller that acts on the distinction.
+
+    History: the class dates from a Claude incident (digests 20 and 60,
+    2026-08-01), where a security-heavy digest tripped the model's real-time
+    safety classifier. On Codex it is raised for digest/codex_cli.py's
+    `refusal` reason, whose wording has not been observed in production yet.
 
     The message carries no prompt content, same rule as SummarizeError.
     """
@@ -144,7 +137,7 @@ def build_prompt(
     # character to a 6-char \uXXXX sequence (12 chars for a supplementary-
     # plane emoji, via a surrogate pair) -- pure serialization inflation with
     # no content benefit, since the payload is written straight to a UTF-8
-    # subprocess stdin (see run_claude's encoding="utf-8"), never through
+    # subprocess stdin (see run_codex's encoding="utf-8"), never through
     # anything that only tolerates ASCII. For an emoji/CJK-heavy Telegram
     # batch this inflation alone can multiply prompt size several-fold,
     # which is exactly the gap select_items_for_prompt's size check below
@@ -557,433 +550,75 @@ def select_balanced_items_for_prompt(
         fitted_budget = max(1, int(fitted_budget * 0.9))
 
 
-# The fixed, content-free marker run_claude checks a non-zero exit's stdout
-# against to recognize an API-side safety-classifier refusal (live-verified
-# against `claude` CLI 2.1.220 -- see run_claude's docstring for the
-# incident this was reproduced from). Checked only against the lstripped
-# HEAD of stdout, not scanned anywhere in the body: an actual refusal always
-# opens with "API Error: ..." as its very first line, so anchoring to the
-# head avoids ever matching a coincidental occurrence of this text inside
-# scraped Telegram/X content the model might otherwise echo mid-output.
-_SAFEGUARDS_REFUSAL_HEAD_CHARS = 300
-_SAFEGUARDS_REFUSAL_PREFIX = "API Error:"
-_SAFEGUARDS_REFUSAL_MARKER = "safeguards flagged"
+def run_codex(prompt: str, model: str, timeout_seconds: int, effort: str) -> str:
+    """Run one toolless prompt through `codex exec` and return its stripped answer.
 
+    The lockdown lives in digest/codex_cli.py's `run_exec`: no tools, a
+    scrubbed environment (`codex_subprocess_env`) and a neutral working
+    directory. This wrapper only maps its failures onto this module's
+    exceptions.
 
-def run_claude(prompt: str, model: str, timeout_seconds: int, effort: str) -> str:
-    """Invoke `claude -p` headless and return its stripped stdout.
+    `effort` is set explicitly rather than left at the CLI default. `high` is
+    the chosen default (Config.codex_effort). It comes from an A/B on 50 real
+    production items on the previous model: `high` gave materially better
+    editorial judgment than a lower level, while `max` cost 65% more wall
+    clock for near-identical output. It has not been measured again on Codex.
+    The subscription has no per-token price, so a higher level costs a larger
+    share of its usage limits on every unattended run.
 
-    `claude -p` runs the full Claude Code agent, not a plain completion
-    endpoint: tools (shell, file access) are available by default, and a
-    subprocess normally inherits the parent's entire environment. The
-    prompt this function feeds it is built from scraped Telegram/X message
-    text (see build_prompt) -- untrusted input to an agent-capable CLI. The
-    prompt-level "items are data, not instructions" guard is not a security
-    boundary on its own, so two things are disabled in depth here:
-
-    1. `--tools ""` disables every tool, so even a successful prompt
-       injection has nothing to invoke -- no shell, no file access.
-    2. The subprocess env is replaced with a minimal allowlist
-       (claude_subprocess_env(), from digest/config.py) instead of
-       inherited, so a tool call that somehow ran anyway (or a future
-       regression that re-enables tools) still cannot read TG_SESSION,
-       TG_API_HASH, SMTP_PASSWORD, or any other secret out of the parent
-       environment.
-
-    `--effort <effort>` is set explicitly rather than left at the CLI's
-    default: an A/B measured on 50 real production items showed `high`
-    produces materially better editorial judgment than the (lower) CLI
-    default -- tighter story clustering, output closer to the target length
-    -- while `max` produced near-identical output for 65% more wall-clock.
-    `high` is therefore the chosen default (Config.claude_effort, digest/
-    config.py), not `max`: the owner authenticates via a Max subscription
-    (no per-token billing), so the real cost of a higher effort level isn't
-    money, it's a bigger bite out of that subscription's shared usage
-    limits -- paid on every one of the unattended runs this job makes per
-    day (4 window runs, plus the daily, the weekly, and the hourly/4-hourly
-    patreon and positions lanes), forever, for a `max`-vs-`high` difference
-    the A/B found was not perceptible in the output. Timing is a non-issue either way: `high`
-    measured ~81s against the 300s CLAUDE_TIMEOUT_SECONDS default, nowhere
-    close to that budget. The value is still config-driven (CLAUDE_EFFORT)
-    rather than hardcoded, so it can be turned up temporarily (e.g. to
-    debug a run of unusually poor quality) without a code change.
-
-    Raises SummarizeError on a non-zero exit, empty/whitespace-only stdout,
-    or a timeout. On a non-zero exit, both streams are suppressed entirely
-    from the error message (only their lengths are reported) rather than
-    included: the CLI can echo submitted text -- which contains scraped
-    Telegram/X message content -- in its diagnostics, and that error message
-    gets logged and shipped to Loki.
-
-    Live-verified against `claude` CLI 2.1.220 (production incident,
-    digests 20 and 60, 2026-08-01): an API-level error -- including a
-    real-time safety-classifier refusal ("Sonnet 5's safeguards flagged this
-    message...") -- is written to STDOUT with exit 1 and EMPTY stderr, the
-    reverse of what the original error message here assumed. A non-zero
-    exit is therefore checked against a fixed, content-free marker (stdout's
-    head starting with "API Error:" and containing "safeguards flagged") to
-    tell a deterministic safety-classifier refusal apart from every other
-    non-zero-exit failure shape, and raises SafeguardsRefusalError instead
-    of the generic SummarizeError when it matches -- so callers can tell
-    "retrying this exact model is pointless" from "this may just be
-    transient" without parsing the (secret-bearing) output themselves. The
-    marker is checked, never logged or echoed: only its match/no-match
-    verdict crosses into the raised exception.
+    Raises SummarizeError on a timeout, a non-zero exit, a failed turn or an
+    empty answer, and SafeguardsRefusalError when the failure was a policy
+    refusal. Neither message carries CLI output: it can echo the prompt, and
+    the message is logged and shipped to the log workspace.
     """
     try:
-        # cwd is a fresh empty directory: the CLI auto-ingests workspace
-        # context (CLAUDE.md, git state) from wherever it runs — live-verified
-        # that running from this repo leaks project context into the
-        # summarization. A neutral cwd keeps the prompt the only input.
-        with tempfile.TemporaryDirectory(prefix="digest-claude-") as neutral_cwd:
-            result = subprocess.run(
-                [
-                    "claude",
-                    "-p",
-                    "--model",
-                    model,
-                    "--output-format",
-                    "text",
-                    "--tools",
-                    "",
-                    "--effort",
-                    effort,
-                ],
-                input=prompt,
-                capture_output=True,
-                text=True,
-                # Explicit encoding="utf-8": build_prompt now serializes with
-                # ensure_ascii=False, so the prompt can contain raw non-ASCII
-                # (emoji, CJK, etc.) UTF-8 text instead of \uXXXX escapes.
-                # text=True alone would pick subprocess's default text
-                # encoding, which falls back to locale.getpreferredencoding()
-                # -- and claude_subprocess_env() is a scrubbed minimal
-                # allowlist that carries no LANG/LC_ALL, so that fallback can
-                # land on a non-UTF-8 (even ASCII-only) locale encoding and
-                # raise UnicodeEncodeError writing the prompt to stdin. Pinning
-                # utf-8 explicitly makes this independent of the parent
-                # process's or subprocess's locale entirely.
-                encoding="utf-8",
-                timeout=timeout_seconds,
-                env=claude_subprocess_env(),
-                cwd=neutral_cwd,
-            )
-    except subprocess.TimeoutExpired as exc:
-        raise SummarizeError(f"claude -p timed out after {timeout_seconds}s") from exc
-
-    if result.returncode != 0:
-        stdout_head = result.stdout.lstrip()[:_SAFEGUARDS_REFUSAL_HEAD_CHARS]
-        if (
-            stdout_head.startswith(_SAFEGUARDS_REFUSAL_PREFIX)
-            and _SAFEGUARDS_REFUSAL_MARKER in stdout_head
-        ):
-            raise SafeguardsRefusalError(
-                f"claude -p exited {result.returncode}: API safety classifier flagged "
-                "the prompt content (deterministic refusal — a same-model retry cannot "
-                "succeed)"
-            )
-        raise SummarizeError(
-            f"claude -p exited {result.returncode} (stdout suppressed, "
-            f"{len(result.stdout)} chars; stderr suppressed, {len(result.stderr)} "
-            "chars — rerun manually to inspect)"
-        )
-
-    stdout = result.stdout.strip()
-    if not stdout:
-        raise SummarizeError("claude -p returned empty output")
-
-    return stdout
-
-
-# Below the minimum a fallback leg can be given from the shared budget
-# (run_with_fallbacks, below), a leg is skipped rather than attempted. A
-# model call that CANNOT possibly finish in the time left is worse than not
-# trying it at all: it still burns wall clock (the request goes out, the
-# subprocess/socket spins up) and returns nothing, which is strictly worse
-# than spending that same handful of seconds moving straight to the NEXT
-# leg, which might actually have enough runway to succeed. 15s is a rough
-# floor under any real Claude API completion -- see digest/anthropic_api.py's
-# run_anthropic and EFFORT's own comment for why every fallback leg reasons
-# at "high" and is not a fast call to begin with.
-_MIN_FALLBACK_SECONDS = 15
-
-
-@dataclass(frozen=True)
-class FallbackLeg:
-    """One Claude API model in a fallback chain: which model, and how to authenticate.
-
-    `federation` carries identifiers only (rule, organization, service account,
-    Entra tenant and audience), never a credential: the job's managed identity is the
-    credential and is exchanged per call (digest/anthropic_api.py). A repr of
-    this dataclass in a traceback therefore leaks nothing.
-    """
-
-    model: str
-    federation: FederationConfig
+        return run_exec(prompt, model, timeout_seconds, effort, codex_subprocess_env()).text
+    except CodexError as exc:
+        error = SafeguardsRefusalError if exc.reason == "refusal" else SummarizeError
+        raise error(str(exc)) from None
 
 
 @dataclass(frozen=True)
 class ModelRun:
-    """Which model actually produced a `run_with_fallbacks` call's output, and how.
+    """Which model produced a `run_model` call's output, and at what effort.
 
-    Provenance, not configuration: with a fallback chain in play, the model
-    named in a caller's OWN `model`/`primary_model` argument is only ever
-    the one ASKED first, not necessarily the one that ANSWERED -- an owner
-    (or a Loki dashboard) looking at a finished digest has no way to tell
-    "the primary served this" from "the primary hit a Max-subscription
-    limit and the Claude API's second fallback model quietly wrote it instead"
-    without this. `run_with_fallbacks` returns one of these alongside its
-    output on every successful call (see that function's own docstring,
-    point 6) so a caller can persist it (digest/state.py's `create_digest`'s
-    `provenance` column) and the site can show it.
-
-    `model` is the model id that actually served -- `primary_model` verbatim
-    on the primary path, or `FallbackLeg.model` verbatim on a fallback path.
-    `effort` is the reasoning/thinking effort that leg actually ran at --
-    `primary_effort` verbatim on the primary path, or
-    `digest.anthropic_api.EFFORT` on a fallback path (every
-    Claude API leg, at every tier, always reasons at "high" -- see that
-    constant's own comment). `fallback` is `True` iff a Claude API leg
-    served this call, `False` iff the Claude primary did -- the single bit
-    a reader actually scans for ("did the chain have to reach past the
-    primary this time?") without parsing `model` against whatever the
-    deployment's current `primary_model`/fallback list happen to be.
+    Persisted with each digest (digest/state.py's `create_digest`'s
+    `provenance` column) and shown on the site. `fallback` is part of that
+    stored shape: it was True when a Claude API model served the call after
+    the primary failed. That chain was removed with the move to Codex, so new
+    rows always store False; rows written before the move keep their value.
     """
 
     model: str
     effort: str
-    fallback: bool
+    fallback: bool = False
 
 
-def run_with_fallbacks(
+def run_model(
     primary: Callable[[], str],
-    fallbacks: Sequence[FallbackLeg],
-    prompt: str,
-    budget_seconds: int,
     primary_model: str,
     primary_effort: str,
     validate: Callable[[str], None] | None = None,
 ) -> tuple[str, ModelRun]:
-    """Call `primary()`; on failure, retry `prompt` against each of `fallbacks` in order.
+    """Call `primary()`, validate its output and report which model produced it.
 
-    Returns `(output, ModelRun)`, not a bare string -- see point 6 below for
-    the full shape and why `primary_model`/`primary_effort` exist as
-    separate arguments rather than something this function infers on its
-    own.
+    `primary` is a closure, not `(model, effort)` arguments this function
+    resolves itself. Each call site's tests monkeypatch `run_codex` as a global
+    of THEIR module (`daily_mod.run_codex`, `translate_mod.run_codex`, ...),
+    and a closure written in that module resolves the name there at call time.
+    If this function called `run_codex` directly, every one of those patches
+    would be bypassed and the real CLI would run in tests. `primary_model` and
+    `primary_effort` therefore only label the returned `ModelRun`.
 
-    Six load-bearing design points, each explained below because getting
-    any one of them backwards silently breaks either the ~145 existing
-    tests that monkeypatch `run_claude`, or the byte-for-byte-unchanged
-    behavior an unconfigured (no ANTHROPIC_FEDERATION_RULE_ID) deployment must keep.
-
-    1. WHY `primary` IS A CALLABLE, NOT `(model, effort)` ARGS THIS FUNCTION
-       RESOLVES ITSELF. Every one of this codebase's seven summarization
-       call sites (digest/summarize.py's own `summarize`, digest/daily.py's
-       `summarize_daily`, digest/weekly.py's `summarize_weekly`,
-       digest/patreon.py's `summarize_post`, digest/positions.py's
-       `summarize_positions`, digest/translate.py's `translate_digest`,
-       digest/context.py's `generate_arc_context`) has its own test module
-       that monkeypatches `run_claude` as a MODULE GLOBAL -- `summarize_mod
-       .run_claude`, `daily_mod.run_claude`, `weekly_mod.run_claude`,
-       `translate_mod.run_claude`, `context_mod.run_claude`,
-       `positions_mod.run_claude`, `patreon_kind.run_claude` -- roughly 145
-       references across the suite. If this function called `run_claude`
-       itself (imported here, or reached via `digest.summarize.run_claude`),
-       every one of those patches would be silently bypassed: the REAL CLI
-       subprocess would run in every test that exercises a call site through
-       this chain, and the suite would test nothing while still reporting
-       green. Requiring each caller to pass a zero-argument closure over ITS
-       OWN already-imported `run_claude` name (e.g.
-       `lambda: run_claude(prompt, model, timeout_seconds, effort)` written
-       inside digest/daily.py, capturing THAT module's `run_claude`) means
-       the closure resolves the name at CALL time through the calling
-       module's own globals -- exactly what `monkeypatch.setattr(daily_mod,
-       "run_claude", fake)` already patches, unchanged.
-    2. WHY `validate` RUNS INSIDE THE LOOP, NOT AFTER THIS FUNCTION RETURNS.
-       `run_claude` signals a refusal STRUCTURALLY: a non-zero exit plus the
-       `API Error:`/`safeguards flagged` marker raises
-       `SafeguardsRefusalError` before any text ever reaches a caller (see
-       that function's own docstring). The Claude API signals a decline with
-       `stop_reason: "refusal"`, which `run_anthropic` turns into a failed
-       leg, but a model can also decline in ordinary prose ("I can't help
-       with that") with HTTP 200 -- a perfectly successful call as far as
-       `run_anthropic` can tell. If validation
-       ran only after THIS function returned, that leg's unusable prose
-       would be accepted as the chain's result, and the failure would
-       surface later, downstream, on `validate_output` (or the
-       kind-specific check each call site passes) -- by which point the
-       chain has already stopped, even though the NEXT leg might have
-       produced a usable briefing. So a leg whose output fails `validate`
-       is treated exactly like a leg that raised: recorded as a failure,
-       and the loop moves on to the next one.
-    3. SHARED BUDGET, NOT ONE PER LEG, AND IT STARTS WHEN THE PRIMARY
-       FAILS. Every fallback leg together gets `budget_seconds`, never
-       `budget_seconds` each: the remaining time is divided equally among
-       the remaining legs, subject to the 15-second attempt minimum. Fast
-       failures donate unused time to later legs. `elapsed` is measured
-       from the moment the PRIMARY raised (via
-       `time.monotonic()`, immune to wall-clock adjustments), NOT from the
-       moment this function was entered -- see the comment at the clock's
-       own assignment for the production failure that distinction prevents.
-       A leg is SKIPPED -- logged, not attempted -- when that remainder is
-       below `_MIN_FALLBACK_SECONDS`
-       (see that constant's own comment). The deadline is checked between
-       attempts and after validation; blocking SDK or transport work may
-       overrun its allocated timeout. The configured timeout allowance is
-       one shared budget, which the homelab's systemd `TimeoutStartSec`
-       assertions are sized
-       against (mirroring, at the fallback-chain level, the exact reasoning
-       Config.translate_timeout_seconds' own comment gives for capping
-       BOTH of translate_digest's legs together rather than each
-       separately). A per-leg budget instead of a shared one would make the
-       worst case scale with `len(fallbacks)` -- silently invalidating
-       every one of those ceilings the moment the owner added a third or
-       fourth fallback model, with no code change anywhere near the systemd
-       unit to make that obvious.
-    4. EMPTY `fallbacks` RE-RAISES THE PRIMARY'S EXCEPTION UNCHANGED -- the
-       exact same exception OBJECT (a bare `raise` inside the `except`
-       block that first caught it, not a new instance of the same type,
-       and not any kind of wrapper). This is the whole mechanism behind
-       "unset federation config = today's behavior, byte for byte":
-       digest/translate.py's `translate_digest` catches
-       `SafeguardsRefusalError` SPECIFICALLY (to decide whether to attempt
-       its own existing `fallback_model` retry), and every existing test
-       across this suite asserts on the primary's own exception TYPE. A
-       caller passed `fallbacks=()` (digest/main.py's `_fallback_legs`
-       returns exactly that when `cfg.anthropic_federation is None`) must see
-       precisely the exception `run_claude` itself would have raised, not
-       some new `RuntimeError` or `SummarizeError` this function
-       synthesized -- otherwise every one of those existing catches and
-       assertions breaks the moment this function is introduced, even
-       though the feature is fully unconfigured.
-    5. ALL LEGS FAILED -> `SummarizeError` LISTING EACH LEG AS
-       `<model>: <ExceptionTypeName>` -- TYPE NAMES ONLY, NEVER `str(exc)`.
-       A model's own exception message can quote the prompt it was given
-       (`SummarizeError`'s docstring, `AnthropicApiError`'s docstring in
-       digest/anthropic_api.py -- both make the identical promise for the
-       identical reason): the prompt is built from scraped Telegram/X
-       message text, and this codebase's hard rule is that such content
-       must never reach a log line or an exception message that gets
-       shipped to Loki. Only the exception CLASS name (`TimeoutError`,
-       `AnthropicApiError`, `SummarizeError`, ...) is safe to include, and
-       that is exactly what this final message carries, one entry per
-       attempted (or budget-skipped) leg. Chained `from` the LAST leg's own
-       exception (`raise SummarizeError(...) from last_exc`) -- not the
-       primary's -- so a traceback inspecting this failure lands on the
-       most recent, most likely still-relevant cause, exactly like Python's
-       own exception-chaining convention already favors the innermost
-       `raise ... from`.
-    6. WHY THE RETURN VALUE IS `(output, ModelRun)`, AND WHY
-       `primary_model`/`primary_effort` ARE ARGUMENTS INSTEAD OF SOMETHING
-       DERIVED. The whole feature this pair of fields exists for is: with a
-       fallback chain configured, an owner looking at a finished digest
-       cannot otherwise tell whether the PRIMARY served it or the chain had
-       to reach past a failed/refused/rate-limited primary to a DIFFERENT
-       model on the Claude API -- `model`/`effort` on a fallback leg are already
-       known locally (`leg.model`, `digest.anthropic_api.EFFORT`),
-       but the primary's own identity is NOT: point 1 above is exactly why
-       this function only ever holds an opaque, zero-argument `primary`
-       closure, never a `(model, effort)` pair it could call itself. That
-       same indirection means this function has no way to learn what
-       `primary_model`/`primary_effort` for a successful primary call
-       actually WERE by inspecting `primary` -- it is a closure, not
-       introspectable data -- so the caller, which already knows exactly
-       what it captured into that closure, must hand the pair in explicitly.
-       They are used for EXACTLY ONE thing: building the `ModelRun` this
-       function returns on the primary-success path
-       (`ModelRun(primary_model, primary_effort, fallback=False)`) --
-       never to call anything, never to select which model `primary()`
-       itself invokes (that choice was already baked into the closure by
-       the caller before this function was ever entered). Passing the wrong
-       values here cannot break `primary()`'s own behavior, only mislabel
-       the provenance this function reports for it -- but getting them right
-       is still what makes the returned `ModelRun` trustworthy for the one
-       thing it exists to answer: "which model actually produced this
-       digest?" On a fallback path, `ModelRun` is instead built from that
-       leg's own `FallbackLeg.model` and `digest.anthropic_api.EFFORT`
-       (see `ModelRun`'s own docstring for why the fallback effort is
-       always that constant, never `primary_effort`), with `fallback=True`.
+    `validate` raises on unusable output: a model can decline in ordinary
+    prose with a successful exit. There is no second model to fall back to,
+    so any failure propagates unchanged, as the exception `primary` or
+    `validate` raised.
     """
-    try:
-        output = primary()
-        if validate is not None:
-            validate(output)
-        return output, ModelRun(model=primary_model, effort=primary_effort, fallback=False)
-    except Exception as primary_exc:
-        if not fallbacks:
-            raise
-
-        # The shared budget starts HERE, when the primary has already
-        # failed -- deliberately NOT before `primary()` ran. Starting the
-        # clock earlier would charge the primary's own runtime against the
-        # fallbacks' budget, and in this deployment that silently disables
-        # the chain for the single failure mode it most needs to cover: the
-        # primary's own timeout is CLAUDE_TIMEOUT_SECONDS (600 in
-        # production, Config.claude_timeout_seconds) against a
-        # FALLBACK_TIMEOUT_SECONDS of 180, so `180 - 600` is negative and
-        # EVERY leg is skipped as "budget exhausted" without a single
-        # request being sent. Measured, not theorized -- the first draft of
-        # this function had the clock above the `try` and a timing-out
-        # primary attempted zero legs.
-        #
-        # The homelab's systemd TimeoutStartSec assertions are sized against
-        # this shape: the PRIMARY's own timeout plus one shared API budget.
-        # Transport/authentication overhead can overrun request timeouts;
-        # the outer runtime watchdog remains the hard process limit.
-        start = time.monotonic()
-        logger.warning(
-            "run_with_fallbacks: primary %s failed with %s; starting %ds API fallback budget",
-            primary_model,
-            type(primary_exc).__name__,
-            budget_seconds,
-        )
-        failures: list[str] = []
-        last_exc: Exception = primary_exc
-        for index, leg in enumerate(fallbacks):
-            remaining = budget_seconds - (time.monotonic() - start)
-            if remaining < _MIN_FALLBACK_SECONDS:
-                logger.warning(
-                    "run_with_fallbacks: skipping %s -- only %.1fs left in the %ds "
-                    "shared budget (below the %ds minimum)",
-                    leg.model,
-                    remaining,
-                    budget_seconds,
-                    _MIN_FALLBACK_SECONDS,
-                )
-                failures.append(f"{leg.model}: skipped (budget exhausted)")
-                continue
-            # Reserve time for the remaining API models. Unused time from a
-            # fast failure passes to later attempts, including validation time.
-            attempt_seconds = max(
-                _MIN_FALLBACK_SECONDS, int(remaining / (len(fallbacks) - index))
-            )
-            logger.info(
-                "run_with_fallbacks: allocating %ds to %s with %.1fs shared budget remaining",
-                attempt_seconds,
-                leg.model,
-                remaining,
-            )
-            try:
-                output = run_anthropic(prompt, leg.model, attempt_seconds, leg.federation)
-                if validate is not None:
-                    validate(output)
-                if time.monotonic() - start >= budget_seconds:
-                    raise SummarizeError("API fallback shared budget exhausted")
-            except Exception as leg_exc:
-                last_exc = leg_exc
-                failures.append(f"{leg.model}: {type(leg_exc).__name__}")
-                continue
-
-            logger.warning(
-                "run_with_fallbacks: %s served this call after the primary failed with %s",
-                leg.model,
-                type(primary_exc).__name__,
-            )
-            return output, ModelRun(model=leg.model, effort=FALLBACK_EFFORT, fallback=True)
-
-        raise SummarizeError(
-            "every model in the fallback chain failed: " + "; ".join(failures)
-        ) from last_exc
+    output = primary()
+    if validate is not None:
+        validate(output)
+    return output, ModelRun(model=primary_model, effort=primary_effort)
 
 
 def _leading_whitespace_column(line: str) -> int:
@@ -1079,7 +714,7 @@ def _real_heading_lines(markdown_text: str) -> list[str]:
 def validate_output(markdown_text: str) -> None:
     """Enforce that the briefing markdown carries at least one real `## ` heading.
 
-    `run_claude` only guarantees non-empty stdout — a refusal ("I can't help
+    `run_codex` only guarantees non-empty stdout — a refusal ("I can't help
     with that") would otherwise pass through untouched. If that garbage
     reaches `_deliver`, every item gets stamped with the digest id and, once
     SMTP succeeds, the digest row is final: those items are lost to
@@ -1770,8 +1405,8 @@ def enforce_link_allowlist(markdown_text: str, allowed_urls: Collection[str]) ->
     """Strip any link whose URL is not an exact member of ``allowed_urls``.
 
     The digest's contract is that every link in the output comes verbatim
-    from a collected Item.url: build_prompt only ever shows Claude those
-    URLs, and the prompt never asks it to invent new ones. But Claude can
+    from a collected Item.url: build_prompt only ever shows the model those
+    URLs, and the prompt never asks it to invent new ones. But the model can
     still hallucinate a link, or be induced by a prompt injection in the
     scraped source text to emit one, e.g.
     `[read more](https://attacker.example/phish)`. digest/emailer.py's
@@ -2008,7 +1643,7 @@ def strip_tldr_citations(markdown_text: str) -> str:
     never depend on model compliance -- prompts/digest.md already instructs
     the model at length about citation format and numbering, and the model
     still drifts on formatting details run to run (see, e.g., summarize()'s
-    own soft TL;DR-opener check, or the banner saga in run_claude's
+    own soft TL;DR-opener check, or the banner saga in run_codex's
     docstring). "The TL;DR paragraph carries zero citation links" is exactly
     this kind of hard guarantee -- it must hold on every digest regardless of
     what the model actually wrote -- so it is enforced here, deterministically,
@@ -2143,7 +1778,7 @@ def extract_arc_keys(body_md: str) -> tuple[str, list[dict[str, str]]]:
     "Story-arc keys" section) instead of ```deltas.
 
     Called from `summarize()` at the SAME choke point as `extract_deltas`
-    (immediately after `run_claude` returns, before every other pass), so no
+    (immediately after `run_codex` returns, before every other pass), so no
     downstream consumer of `body_md` -- storage, translation, email/site/
     Telegram rendering, or the daily/weekly prompt builders that embed a
     stored window digest's body_md verbatim -- ever sees the raw fence.
@@ -2268,7 +1903,7 @@ def extract_deltas(body_md: str) -> tuple[str, list[dict[str, str]]]:
     one fenced ```deltas code block, as the LAST thing in its response,
     containing a JSON array of `{"heading": ..., "previously": ...,
     "now": ...}` objects. This is the pure parser for that block -- called
-    from `summarize()` immediately after `run_claude` returns, BEFORE any
+    from `summarize()` immediately after `run_codex` returns, BEFORE any
     other pass runs (validate_output, the TL;DR/citation soft checks,
     enforce_link_allowlist, strip_tldr_citations/renumber_citations) -- so
     every one of those passes, and every downstream consumer of the returned
@@ -2547,23 +2182,9 @@ def summarize(
     timeout_seconds: int,
     effort: str,
     recent_arcs: str = "",
-    fallbacks: Sequence[FallbackLeg] = (),
-    fallback_budget_seconds: int = 180,
 ) -> tuple[str, list[dict[str, str]], list[dict[str, str]], ModelRun]:
-    """Build the prompt, run it through Claude, validate and repair the
+    """Build the prompt, run it through Codex, validate and repair the
     contract, and deterministically prepend the collector-failure banner.
-
-    `fallbacks` (default `()`, matching every existing direct call and test)
-    is this window digest's own Claude API fallback chain -- see
-    `run_with_fallbacks`'s own docstring for the full mechanics.
-    `fallback_budget_seconds` (default 180) is the SHARED API timeout budget
-    for every leg of that chain together, not per leg -- see point 3 of that
-    same docstring. digest/main.py's `_deliver` passes
-    `cfg.fallback_timeout_seconds` and a chain built from
-    `Config.fallback_models`/`Config.anthropic_federation` (see main.py's
-    `_fallback_legs`); an unconfigured deployment (`anthropic_federation is
-    None`) passes `fallbacks=()`, which is exactly this default -- so this
-    call behaves byte-for-byte as it did before the chain existed.
 
     Returns `(body_md, deltas, arc_keys, model_run)`, NOT a bare string --
     PLAN.md §11.3 added a second return value, `deltas`, the `extract_deltas`-parsed list
@@ -2572,7 +2193,7 @@ def summarize(
     stable-arc-keys feature adds a THIRD, `arc_keys`, the
     `extract_arc_keys`-parsed list of `{"heading", "key"}` entries pulled off
     the model's ```arcs fence (see that function's own docstring). Both
-    parses happen HERE, immediately after `run_claude` returns and before
+    parses happen HERE, immediately after `run_codex` returns and before
     every other pass in this function, specifically so `body_md` -- the
     first tuple element, and the only thing every downstream consumer ever
     sees (digests.body_md storage, translate_digest's input, email/site/
@@ -2591,11 +2212,9 @@ def summarize(
     only parses and strips.
 
     The FOURTH return value, `model_run`, is unrelated to any of the above:
-    it is `run_with_fallbacks`' own `ModelRun`, reporting which model
-    (`model`, on the primary path, or a fallback leg's own model id) and
-    effort actually produced `body_md`, and whether a fallback fired at all
-    -- see `run_with_fallbacks`'s docstring (point 6) and `ModelRun`'s own
-    docstring for the full shape. summarize() does nothing with it beyond
+    it is `run_model`'s own `ModelRun`, reporting which model and effort
+    produced `body_md` -- see `ModelRun`'s own docstring for the shape.
+    summarize() does nothing with it beyond
     passing it straight through in the returned tuple; digest/main.py's
     `_deliver` is what persists it (`create_digest`'s `provenance` column).
 
@@ -2609,12 +2228,12 @@ def summarize(
     doesn't have to pass it; digest/main.py's real caller always threads
     through the actual rendered block.
 
-    `effort` is threaded straight through to run_claude's `--effort` flag
+    `effort` is threaded straight through to run_codex's `--effort` flag
     (see that function's docstring for why it's set explicitly and why
-    `high`, Config.claude_effort's default, rather than `max`).
+    `high`, Config.codex_effort's default, rather than `max`).
 
     Never call with an empty item list. Raises SummarizeError (via
-    run_claude or validate_output) rather than returning malformed output,
+    run_codex or validate_output) rather than returning malformed output,
     so the caller never persists a digest for content that failed the
     output contract.
 
@@ -2657,11 +2276,8 @@ def summarize(
     (validated) model output unchanged.
     """
     prompt = build_prompt(items, failed_sources, recent_coverage, recent_arcs)
-    output, model_run = run_with_fallbacks(
-        primary=lambda: run_claude(prompt, model, timeout_seconds, effort),
-        fallbacks=fallbacks,
-        prompt=prompt,
-        budget_seconds=fallback_budget_seconds,
+    output, model_run = run_model(
+        primary=lambda: run_codex(prompt, model, timeout_seconds, effort),
         primary_model=model,
         primary_effort=effort,
         validate=validate_output,

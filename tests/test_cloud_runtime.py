@@ -282,6 +282,114 @@ def test_job_resume_skips_completed_slot_and_backup_prunes(tmp_path, monkeypatch
     assert any(call.kwargs.get("daily_backup") for call in state.checkpoint.call_args_list)
 
 
+def _login_cloud(tmp_path) -> CloudConfig:
+    return CloudConfig(
+        "https://digeststore.blob.core.windows.net",
+        "digest",
+        data_dir=str(tmp_path),
+        codex_auth_secret_url="https://digest-vault.vault.azure.net/secrets/digest-codex-auth",
+        codex_home=str(tmp_path / "codex"),
+    )
+
+
+def _seed_state_db(tmp_path) -> None:
+    db = connect(str(tmp_path / "state.db"))
+    init_db(db)
+    db.close()
+
+
+def test_model_job_restores_the_login_under_the_lease_and_stores_it_before_release(
+    tmp_path, monkeypatch, caplog
+):
+    _seed_state_db(tmp_path)
+    order = Mock()
+    state = Mock(lease_deadline=time.monotonic() + 60)
+    state.acquire, state.restore, state.release = order.acquire, order.state, order.release
+    login = Mock()
+    login.restore, login.store = order.login_restore, order.login_store
+    order.login_store.return_value = "stored"
+    factory = Mock(return_value=login)
+    monkeypatch.setattr("digest.cloud_run.CodexLogin", factory)
+    monkeypatch.setattr("digest.cloud_run._dispatch", order.dispatch)
+    order.dispatch.return_value = True
+    cloud = _login_cloud(tmp_path)
+
+    with caplog.at_level("INFO", logger="digest.cloud_run"):
+        assert run_job("daytime", cloud, _config(), "2026-07-05T06:00:00+00:00", state)
+
+    factory.assert_called_once_with(cloud.codex_auth_secret_url, tmp_path / "codex", None)
+    assert [call[0] for call in order.mock_calls] == [
+        "acquire",
+        "state",
+        "login_restore",
+        "dispatch",
+        "login_store",
+        "release",
+    ]
+    assert "codex_login event=stored job=daytime" in caplog.text
+
+
+@pytest.mark.parametrize("job", ["relay", "backup"])
+def test_jobs_that_never_call_the_model_leave_the_login_alone(job, tmp_path, monkeypatch):
+    _seed_state_db(tmp_path)
+    factory = Mock()
+    monkeypatch.setattr("digest.cloud_run.CodexLogin", factory)
+    monkeypatch.setattr("digest.cloud_run._dispatch", Mock(return_value=True))
+    monkeypatch.setattr("digest.cloud_backup.copy_daily_backup", Mock())
+    slot = "2026-07-05T04:15:00+00:00" if job == "backup" else "2026-07-05T19:40:00+00:00"
+    state = Mock(lease_deadline=time.monotonic() + 60)
+
+    assert run_job(job, _login_cloud(tmp_path), _config(), slot, state)
+
+    factory.assert_not_called()
+
+
+def test_unavailable_login_is_a_failure_line_but_the_job_still_runs(tmp_path, monkeypatch, caplog):
+    from digest.codex_auth import CodexLoginError
+
+    _seed_state_db(tmp_path)
+    login = Mock()
+    login.restore.side_effect = CodexLoginError("vault read failed: HTTPError")
+    monkeypatch.setattr("digest.cloud_run.CodexLogin", Mock(return_value=login))
+    dispatch = Mock(return_value=True)
+    monkeypatch.setattr("digest.cloud_run._dispatch", dispatch)
+    state = Mock(lease_deadline=time.monotonic() + 60)
+
+    with caplog.at_level("INFO", logger="digest.cloud_run"):
+        assert run_job(
+            "patreon", _login_cloud(tmp_path), _config(), "2026-07-05T19:50:00+00:00", state
+        )
+
+    # Collectors keep their items; the model calls fail on their own.
+    dispatch.assert_called_once()
+    login.store.assert_not_called()
+    assert (
+        "cloud_job event=failure job=patreon error_type=CodexLoginUnavailable "
+        "failure_stage=codex_login" in caplog.text
+    )
+
+
+def test_login_is_stored_when_the_job_fails_and_a_lost_refresh_is_a_failure_line(
+    tmp_path, monkeypatch, caplog
+):
+    _seed_state_db(tmp_path)
+    login = Mock()
+    login.store.return_value = "failed"
+    monkeypatch.setattr("digest.cloud_run.CodexLogin", Mock(return_value=login))
+    monkeypatch.setattr("digest.cloud_run._dispatch", Mock(side_effect=RuntimeError("boom")))
+    state = Mock(lease_deadline=time.monotonic() + 60)
+
+    with caplog.at_level("INFO", logger="digest.cloud_run"), pytest.raises(RuntimeError):
+        run_job("daily", _login_cloud(tmp_path), _config(), "2026-07-05T18:30:00+00:00", state)
+
+    login.store.assert_called_once()
+    state.release.assert_called_once()
+    assert (
+        "cloud_job event=failure job=daily error_type=CodexLoginNotStored "
+        "failure_stage=codex_login" in caplog.text
+    )
+
+
 def test_restore_failure_never_dispatches_and_releases_lease(monkeypatch, tmp_path):
     cloud = CloudConfig(
         "https://digeststore.blob.core.windows.net", "digest", data_dir=str(tmp_path)

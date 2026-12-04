@@ -12,6 +12,10 @@ The OpenRouter provider choice (option 3 and the provider, model lists and
 The chain design below stays accepted; the text is kept as written because it
 records what was decided on 2026-09-20.
 
+The chain itself (the primary call and its fallback legs) is superseded by
+[16. Summarize with Codex on the ChatGPT subscription login](0016-summarize-with-codex-on-the-chatgpt-subscription-login.md),
+which runs one call with no fallback provider. The per-digest provenance stays.
+
 ## Context
 
 Every summarization call site (`summarize()` and its six siblings — daily,

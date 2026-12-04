@@ -3,7 +3,7 @@
 A sibling of digest/positions.py and digest/patreon.py in shape (its own
 run_* in digest/main.py, its own systemd timer, its own cursors-table
 namespace) but NOT a summarization lane at all -- no `items` rows, no
-`digests` rows, no Claude call. It exists for a different problem than the
+`digests` rows, no model call. It exists for a different problem than the
 rest of this service solves: some public channels the owner wants to watch
 (a disaster-news channel is the motivating case) post overwhelmingly in
 PHOTOS and VIDEOS with little or no caption text. The main collector

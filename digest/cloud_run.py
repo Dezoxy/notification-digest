@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from digest import cloud_context
 from digest.cloud_state import CloudState, LeaseBusyError
+from digest.codex_auth import CodexLogin, CodexLoginError
 from digest.config import CloudConfig, Config
 from digest.state import (
     cloud_slot_completed,
@@ -40,6 +41,8 @@ JOBS = (
     "backup",
 )
 CURSOR_JOBS = frozenset({"daytime", "overnight", "evening", "positions", "patreon", "relay"})
+# Jobs that call the model and therefore need the Codex login.
+MODEL_JOBS = frozenset(JOBS) - {"relay", "backup"}
 _GRACE = timedelta(minutes=10)
 # The backup is due at 04:15 UTC. `daytime` runs at 06:00 and 12:00 UTC, so a
 # missed backup is reported by the 12:00 run at the latest.
@@ -175,7 +178,7 @@ class LeaseWatchdog:
 
 def _fence_process_group() -> None:
     # The CLI inherits this group. Killing the whole group closes Telethon and
-    # the active Claude process even when a SDK call or send is blocked.
+    # the active Codex process even when a SDK call or send is blocked.
     # Namespace PID 1 can report ESRCH for its apparent process group. Exiting
     # PID 1 tears down the container and its children; never leave the watchdog
     # thread dead while a stale worker continues sending.
@@ -203,6 +206,45 @@ def _dispatch(job: str, cfg: Config) -> bool:
         job, frozenset()
     )
     return asyncio.run(application._run(cfg, hidden))
+
+
+def _restore_codex_login(job: str, cloud: CloudConfig) -> CodexLogin | None:
+    """Restore the Codex login for a job that calls the model; None when there is none.
+
+    A login that cannot be restored does not stop the job: collectors still
+    run and keep their items, and the model calls then fail on their own, as
+    they did when the previous CLI's token was invalid. The failure line is
+    what the Azure `failures` alert reads.
+    """
+    if job not in MODEL_JOBS or cloud.codex_auth_secret_url is None or cloud.codex_home is None:
+        return None
+    login = CodexLogin(
+        cloud.codex_auth_secret_url, Path(cloud.codex_home), cloud.identity_client_id
+    )
+    try:
+        login.restore()
+    except CodexLoginError as exc:
+        logger.error(
+            "cloud_job event=failure job=%s error_type=CodexLoginUnavailable "
+            "failure_stage=codex_login detail=%s",
+            job,
+            exc,
+        )
+        return None
+    return login
+
+
+def _store_codex_login(job: str, login: CodexLogin) -> None:
+    """Store a refreshed login back while the lease is still held."""
+    outcome = login.store()
+    if outcome == "failed":
+        logger.error(
+            "cloud_job event=failure job=%s error_type=CodexLoginNotStored "
+            "failure_stage=codex_login",
+            job,
+        )
+    else:
+        logger.info("codex_login event=%s job=%s", outcome, job)
 
 
 def _report_stale_backup(conn: sqlite3.Connection, now: datetime) -> None:
@@ -233,9 +275,11 @@ def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudSt
     watchdog = LeaseWatchdog(state, _fence_process_group, job=job)
     watchdog.start()
     conn = None
+    login = None
     failures: list[cloud_context.FailureStage] = []
     try:
         state.restore()
+        login = _restore_codex_login(job, cloud)
         data_dir = Path(cloud.data_dir)
         cfg = replace(
             cfg,
@@ -280,6 +324,8 @@ def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudSt
             )
             return ok
     finally:
+        if login is not None:
+            _store_codex_login(job, login)
         if conn is not None:
             conn.close()
         watchdog.stop()

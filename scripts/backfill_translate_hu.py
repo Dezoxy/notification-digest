@@ -1,7 +1,7 @@
 """One-shot backfill: translate historical digests to Hungarian and re-publish to the site.
 
 Runs INSIDE the deployed notification-digest container (which has the
-authenticated claude CLI, digest.env, and the /data state volume), mounted
+authenticated codex CLI, digest.env, and the /data state volume), mounted
 in as a file and invoked with an overridden entrypoint:
 
     docker compose --profile oneshot run --rm \
@@ -148,7 +148,7 @@ def main() -> int:
             body_md,
             allowed,
             cfg.translate_model,
-            cfg.claude_timeout_seconds,
+            cfg.codex_timeout_seconds,
             fallback_model=cfg.translate_model_fallback,
         )
         if hu is None:

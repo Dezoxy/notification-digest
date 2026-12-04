@@ -221,8 +221,9 @@ def test_real_manifest_exact_runtime_scope_excludes_unused_cookie_seed():
     example = (SCRIPT.parents[1] / "infra/azure/production.auto.tfvars.example").read_text()
     # The Reddit session cookie was migrated at cutover (the manifest is a
     # historical record) but the Reddit collector has since been retired, so
-    # the example no longer lists it in secret_names.
-    for name in names - {"digest-reddit-session"}:
+    # the example no longer lists it in secret_names. The same holds for the
+    # Claude subscription token since the model calls moved to Codex.
+    for name in names - {"digest-reddit-session", "digest-claude-oauth-token"}:
         assert name in example
 
 

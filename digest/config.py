@@ -10,7 +10,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
-from digest.anthropic_api import FederationConfig, validate_model_id
+from digest.codex_cli import validate_model_id
 
 
 class ConfigError(Exception):
@@ -35,6 +35,11 @@ class CloudConfig:
     backup_identity_client_id: str | None = None
     # What NEW checkpoints write; both formats are always readable.
     state_format: str = "bundle"
+    # The Key Vault secret that holds the Codex login, and the directory it is
+    # restored into (digest/codex_auth.py). Unset means the job leaves the
+    # login alone.
+    codex_auth_secret_url: str | None = None
+    codex_home: str | None = None
 
     @classmethod
     def from_env(cls) -> CloudConfig:
@@ -73,6 +78,18 @@ class CloudConfig:
                 r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", backup_identity
             ):
                 raise ConfigError("DIGEST_CLOUD_BACKUP_IDENTITY_CLIENT_ID must be a UUID")
+        codex_auth_secret_url = _optional_str_or_none("DIGEST_CLOUD_CODEX_AUTH_SECRET_URL")
+        codex_home = _optional_str_or_none("CODEX_HOME")
+        if codex_auth_secret_url is not None:
+            if not re.fullmatch(
+                r"https://[a-z0-9-]{3,24}\.vault\.azure\.net/secrets/[a-zA-Z0-9-]{1,127}",
+                codex_auth_secret_url,
+            ):
+                raise ConfigError(
+                    "DIGEST_CLOUD_CODEX_AUTH_SECRET_URL must be an Azure Key Vault secret URL"
+                )
+            if codex_home is None or not codex_home.startswith("/"):
+                raise ConfigError("CODEX_HOME must be absolute when the Codex login is restored")
         return cls(
             account_url,
             container,
@@ -85,15 +102,17 @@ class CloudConfig:
             _optional_choice(
                 "DIGEST_CLOUD_STATE_FORMAT", default="bundle", choices=("bundle", "objects")
             ),
+            codex_auth_secret_url,
+            codex_home,
         )
 
 
-# Valid values for CLAUDE_EFFORT, mirroring the `claude` CLI's own
-# `--effort <low|medium|high|xhigh|max>` flag (see run_claude in
-# digest/summarize.py). Kept here, next to the validator, rather than
+# Valid values for CODEX_EFFORT and the other effort settings: Codex's
+# `model_reasoning_effort` levels (see build_args in digest/codex_cli.py).
+# Kept here, next to the validator, rather than
 # inlined at the call site, so the allowed set has exactly one place to
 # update if the CLI ever adds or removes a level.
-_CLAUDE_EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max")
+_EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max")
 
 # Matches any C0 control character (0x00-0x1F) or DEL (0x7F) -- used to reject
 # header-injection-shaped values for DIGEST_FROM_NAME (see _optional_str).
@@ -122,10 +141,10 @@ class Config:
     x_enabled: bool = False
     x_cookies_path: str | None = None
     x_cookies: str | None = field(default=None, repr=False)
-    anthropic_model: str = "claude-opus-5-5"
+    codex_model: str = "gpt-6.2-sol"
     archive_dir: str = "./archive"
-    claude_timeout_seconds: int = 300
-    claude_effort: str = "high"
+    codex_timeout_seconds: int = 300
+    codex_effort: str = "high"
     # Hungarian translation step (digest/translate.py), run after summarize()
     # succeeds -- a soft-failing production step, never a delivery channel of
     # its own (see translate_digest's docstring). Parsed like x_enabled/
@@ -133,34 +152,25 @@ class Config:
     # means-disabled shape: there's no natural "unconfigured" sentinel for a
     # pure feature toggle with no accompanying required value.
     translate_hu_enabled: bool = False
-    # The summarizer runs the bigger cfg.anthropic_model (editorial judgment:
+    # The summarizer runs the bigger cfg.codex_model (editorial judgment:
     # clustering, weighting, cutting); translation is a faithful structural
     # rewrite with no editorial judgment involved, so it deliberately runs a
-    # cheaper model tier by default rather than inheriting anthropic_model.
-    # A full, PINNED model id -- not the "sonnet" alias it used to be. An
-    # alias is resolved by the `claude` CLI at call time and silently moves
-    # when Anthropic ships a newer Sonnet, but this value is also what the
-    # digest's provenance records and the site labels "Translated with": an
-    # alias there names a model family, not the model that actually ran, and
-    # the label would go stale the day the alias moved. Pinned, the label is
-    # true by construction and upgrading is a deliberate one-line change --
-    # the same posture anthropic_model is deployed with (claude-opus-5-5).
-    translate_model: str = "claude-sonnet-5-5"
-    # Used only when the primary TRANSLATE_MODEL is refused by the API
-    # safety classifier (digest/summarize.py's SafeguardsRefusalError; see
-    # digest/translate.py's translate_digest for the fallback call itself).
-    # Default is claude-sonnet-4-6 because it predates Sonnet 5's real-time
-    # cyber safeguards, is still an active model, and translation needs no
-    # frontier capability (see _TRANSLATE_EFFORT_DEFAULT's own comment in
-    # digest/translate.py) -- an older Sonnet is an acceptable quality
-    # trade for keeping the Hungarian channel alive on content the primary
-    # model won't touch. Set to an empty string to disable the fallback
-    # entirely (translate_digest treats a falsy fallback_model as "none
-    # configured" and re-raises the refusal instead of retrying).
-    translate_model_fallback: str = "claude-sonnet-4-6"
+    # cheaper model tier by default rather than inheriting codex_model.
+    # A full, pinned model id: this value is also what the digest's
+    # provenance records and the site labels "Translated with", so it must
+    # name the model that actually ran. gpt-6.2-terra is not offered on a
+    # ChatGPT login (checked against codex-cli 0.172.0).
+    translate_model: str = "gpt-6.1-terra"
+    # Used only when the primary TRANSLATE_MODEL call is refused
+    # (digest/summarize.py's SafeguardsRefusalError; see digest/translate.py's
+    # translate_digest for the retry itself). Defaults to the main model: a
+    # different model has independent odds on the same content. Set to an
+    # empty string to disable the retry (translate_digest treats a falsy
+    # fallback_model as "none configured" and re-raises the refusal).
+    translate_model_fallback: str = "gpt-6.2-sol"
     # `--effort` for the translation call, its own knob rather than a module
     # constant in digest/translate.py (which is what it was until this field
-    # existed) or a reuse of claude_effort. Two reasons, in order of weight:
+    # existed) or a reuse of codex_effort. Two reasons, in order of weight:
     # this app ships as a container image, so a hardcoded effort costs a full
     # release train (tag -> homelab bump -> deploy) every time it is
     # re-tuned, whereas an env var is a homelab var change and a restart --
@@ -174,23 +184,23 @@ class Config:
     # fixed "medium" and the "translation is mechanically easier than
     # summarization" reasoning behind it (kept, with that history, on
     # `_TRANSLATE_EFFORT_DEFAULT` in digest/translate.py). Deliberately a
-    # literal, NOT a dynamic fallback to claude_effort the way
+    # literal, NOT a dynamic fallback to codex_effort the way
     # verify_daily_effort does it: translate_model is already independent of
-    # anthropic_model, so coupling only the effort to the summarizer's
-    # setting would be a half-coupling, and a future CLAUDE_EFFORT change
+    # codex_model, so coupling only the effort to the summarizer's
+    # setting would be a half-coupling, and a future CODEX_EFFORT change
     # must not silently move translation with it.
     translate_effort: str = "high"
-    # Its own timeout rather than a reuse of claude_timeout_seconds, for the
+    # Its own timeout rather than a reuse of codex_timeout_seconds, for the
     # same reason context_timeout_seconds is separate (see its comment): the
     # call shape differs. Translation is a fixed-size rewrite of one already-
     # written body -- it never carries the items/coverage payload that sizes
-    # claude_timeout_seconds.
+    # codex_timeout_seconds.
     #
-    # This knob exists because reusing claude_timeout_seconds made the DAILY
+    # This knob exists because reusing codex_timeout_seconds made the DAILY
     # run's worst case unbounded in practice: translate_digest may call the
     # model TWICE (primary, then translate_model_fallback on a safeguards
     # refusal), each at the full timeout. At the deployed
-    # CLAUDE_TIMEOUT_SECONDS=600 that is 1200s for translation alone, on top
+    # CODEX_TIMEOUT_SECONDS=600 that is 1200s for translation alone, on top
     # of summarize (600) and verify (600) -- which is how digest-daily.service
     # came to exceed its own systemd TimeoutStartSec. Sizing this separately
     # caps BOTH translate legs, so the run mode's total is actually bounded by
@@ -206,41 +216,40 @@ class Config:
     # means-disabled shape -- there is no natural "unconfigured" sentinel for
     # a pure feature toggle with no accompanying required value.
     verify_daily_enabled: bool = False
-    # Generous relative to claude_timeout_seconds' own 300s default: this
+    # Generous relative to codex_timeout_seconds' own 300s default: this
     # pass runs WebSearch/WebFetch tool calls in a loop (a full agentic
     # session, not a single completion), which can take materially longer
     # than a toolless summarization call -- PLAN.md §11.4 itself notes
     # "wall-clock on the daily run roughly doubles", and the daily timer is
     # independent of the 6-hourly one (nothing else is blocked on this run
     # finishing), so there is no reason to pick a tight bound here the way
-    # CLAUDE_TIMEOUT_SECONDS' 300s suits the 4x/day toolless window calls.
+    # CODEX_TIMEOUT_SECONDS' 300s suits the 4x/day toolless window calls.
     verify_daily_timeout_seconds: int = 600
     # A cap passed into the verify prompt's own text as GUIDANCE ONLY
-    # ({{MAX_WEB_OPS}} in prompts/verify-daily.md) -- the `claude -p` CLI has
-    # no flag to enforce a hard tool-call budget itself (confirmed against
-    # `claude -p --help`, 2026-08-10: no such flag exists), so this is the
+    # ({{MAX_WEB_OPS}} in prompts/verify-daily.md) -- `codex exec` has no
+    # setting that enforces a hard tool-call budget, so this is the
     # model policing its own spend, not something digest/verify.py's code
     # can cut off mid-session. 20 is "a bounded handful" (PLAN.md §11.4's own
     # phrase) with headroom for a handful of arc sections each getting a
     # search plus one or two fetches.
     verify_daily_max_web_ops: int = 20
     # Both default to the SAME model/effort the daily brief's own
-    # summarize_daily call already uses (`anthropic_model`/`claude_effort`)
+    # summarize_daily call already uses (`codex_model`/`codex_effort`)
     # -- PLAN.md §11.4: "model/effort... defaulting to the existing daily
     # model/effort values". The dataclass-level defaults below just mirror
-    # anthropic_model's/claude_effort's own literal defaults for a
+    # codex_model's/codex_effort's own literal defaults for a
     # directly-constructed Config (tests); from_env resolves the REAL
     # dynamic fallback -- VERIFY_DAILY_MODEL/VERIFY_DAILY_EFFORT unset falls
-    # back to whatever ANTHROPIC_MODEL/CLAUDE_EFFORT this run actually
+    # back to whatever CODEX_MODEL/CODEX_EFFORT this run actually
     # resolved to, not to a second hardcoded literal -- so the verify pass
     # silently follows the owner's primary model/effort choice unless
     # explicitly pointed elsewhere. Kept as their OWN env vars (rather than
-    # reusing anthropic_model/claude_effort outright) so the verify pass CAN
+    # reusing codex_model/codex_effort outright) so the verify pass CAN
     # be pointed at a different model/effort later without touching the
     # primary daily/window summarization tier -- e.g. if a cheaper or more
     # search-capable model turns out to suit tool-heavy verification better
     # than the primary editorial model does.
-    verify_daily_model: str = "claude-opus-5-5"
+    verify_daily_model: str = "gpt-6.2-sol"
     verify_daily_effort: str = "high"
     # The news collector has no separate NEWS_ENABLED flag -- it is enabled
     # iff this tuple is non-empty (see digest/main.py's _run_news_collector).
@@ -495,7 +504,7 @@ class Config:
     # run -- see that function's own docstring for the cost-bounding
     # rationale. Defaults FALSE: unlike arc_keys_site_enabled (a rollback
     # switch for an already-approved feature), this is NEW GENERATION work
-    # -- another `claude -p` call per qualifying arc, on top of the daily
+    # -- another model call per qualifying arc, on top of the daily
     # brief's own -- so it stays owner-gated, opt-in, matching
     # verify_daily_enabled's own "new work defaults off" precedent, not
     # arc_keys_site_enabled's "already approved, flag exists only for
@@ -505,7 +514,7 @@ class Config:
     # how large the qualifying backlog is (digest/state.py's
     # `get_arc_keys_needing_context` applies this as a SQL `LIMIT`, not a
     # post-hoc Python slice) -- this is what keeps the feature's cost at
-    # "at most N claude -p calls per DAY", not per window run, however many
+    # "at most N model calls per DAY", not per window run, however many
     # arcs happen to cross the 2-appearance recurrence threshold on any
     # given day. 3 is a conservative default: qualifying arcs (a story
     # recurring >=2 times in a trailing 7-day window) are inherently rare, a
@@ -513,79 +522,23 @@ class Config:
     # this cap, and a smaller default costs less to validate live before the
     # owner raises it.
     context_max_per_run: int = 3
-    # Same model-tier reasoning as translate_model's own comment: a
-    # background primer is 3-5 short paragraphs of durable, mostly-
-    # already-known factual prose about a single named place/actor/
-    # institution -- no editorial judgment (clustering, weighting, deciding
-    # what to cut across many competing stories) the way window/daily
-    # summarization needs a frontier model for. "sonnet" is the SAME model
-    # ALIAS translate_model defaults to (the `claude` CLI resolves it, see
-    # run_claude in digest/summarize.py) -- reusing that exact default
-    # string, not a dynamic fallback to `cfg.translate_model`, since the two
-    # features are independent config knobs that simply happen to agree on
-    # the right tier today; either can be pointed elsewhere later without
-    # touching the other.
-    context_model: str = "sonnet"
-    # Its own timeout, not a reuse of claude_timeout_seconds (contrast
+    # A background primer is 3-5 short paragraphs of durable, mostly
+    # already-known factual prose about one named place, actor or
+    # institution. It defaults to the main model: the owner's rule is the
+    # cheaper tier for translation only. Its own knob, so it can be pointed
+    # at a cheaper model without touching the others.
+    context_model: str = "gpt-6.2-sol"
+    # Its own timeout, not a reuse of codex_timeout_seconds (contrast
     # translate_digest, which reuses that value outright) -- kept as a
     # SEPARATE knob because this call's shape is quite different: a single
     # short label in, a few short paragraphs out, no large items/coverage
     # payload the way a window/daily summarization call carries. 120s is
     # generous headroom over what a toolless, single-topic completion this
     # small should ever need, while still being far tighter than
-    # claude_timeout_seconds' 300s default (sized for up to 200 items) or
+    # codex_timeout_seconds' 300s default (sized for up to 200 items) or
     # verify_daily_timeout_seconds' 600s (an agentic, tool-calling loop) --
     # neither of those call shapes applies here.
     context_timeout_seconds: int = 120
-    # THE master switch for the Claude API fallback chain (digest/summarize.py's
-    # `run_with_fallbacks`, digest/anthropic_api.py's `run_anthropic`): unset
-    # (None) means digest/main.py's `_fallback_legs` builds an EMPTY leg
-    # tuple for every one of this run's seven summarization call sites, and
-    # an empty `fallbacks` sequence makes `run_with_fallbacks` re-raise the
-    # primary's own exception unchanged (see that function's own docstring,
-    # point 4) -- so an unconfigured deployment behaves byte-for-byte as it
-    # did before this feature existed. Holds identifiers only (rule,
-    # organization, service account, Entra tenant and audience): authentication is the
-    # job's managed identity federated into the Claude API (Workload Identity
-    # Federation), so no API key exists to carry here, log or leak.
-    anthropic_federation: FederationConfig | None = None
-    # The EDITORIAL-tier fallback chain: every call site whose primary uses
-    # `anthropic_model` (window/daily/weekly/positions/patreon summarization
-    # -- digest/main.py's `_fallback_legs(cfg, light=False)`) falls back
-    # through these, in order, when the primary and any earlier fallback
-    # both fail. Claude API model ids: the first repeats the primary's own
-    # model, which is exactly right when the subscription's usage limit ran
-    # out (the API bills prepaid credits instead); the second is a different
-    # model so a safety-classifier refusal that is specific to the first
-    # still has somewhere to go. Only consulted at all when
-    # `anthropic_federation` is set; see that field's own comment.
-    fallback_models: tuple[str, ...] = ("claude-opus-5-5", "claude-sonnet-5-5")
-    # The LIGHT-tier fallback chain: every call site whose primary uses
-    # `translate_model`/`context_model` (digest/main.py's
-    # `_fallback_legs(cfg, light=True)`) falls back through these instead --
-    # translation and background-primer generation need no frontier
-    # capability (see digest/translate.py's `_TRANSLATE_EFFORT` and
-    # digest/context.py's `_CONTEXT_EFFORT`, both fixed at a cheaper tier
-    # than the editorial models for the identical reason), so this tier's
-    # defaults are smaller/cheaper Claude models rather than a copy of
-    # `fallback_models`. Kept as a SEPARATE knob, not a derived subset of
-    # `fallback_models`, so either tier can be retuned independently of the
-    # other -- mirroring `context_model` defaulting to the SAME literal
-    # `translate_model` resolves to today without being wired to it
-    # dynamically (see `context_model`'s own comment for that exact
-    # precedent).
-    fallback_light_models: tuple[str, ...] = ("claude-sonnet-5-5", "claude-haiku-5-5")
-    # The SHARED timeout budget for one call's entire fallback chain --
-    # every leg together, never per leg (digest/summarize.py's
-    # `run_with_fallbacks`, point 3 of its own docstring). 180s is sized
-    # against the homelab's systemd `TimeoutStartSec` ceilings the same way
-    # translate_timeout_seconds' own comment describes: a run mode that
-    # calls a handful of these chains (e.g. the daily run's summarize_daily,
-    # translate_digest, and generate_arc_context calls) must still add a
-    # shared timeout allowance, not one full allowance per fallback model.
-    # Transport/authentication overhead can overrun it; the runtime watchdog
-    # supplies the hard process limit.
-    fallback_timeout_seconds: int = 180
     # Hacker News collector (digest/collectors/hackernews.py). Like
     # x_enabled/polymarket_enabled, this is an explicit on/off
     # flag rather than an empty-means-disabled sentinel -- unlike news_feeds,
@@ -628,12 +581,10 @@ class Config:
         x_cookies: str | None = None
         if x_enabled:
             x_cookies_path, x_cookies = _require_exactly_one_x_cookie_source()
-        anthropic_model = os.environ.get("ANTHROPIC_MODEL", "claude-opus-5-5")
+        codex_model = _optional_model_id("CODEX_MODEL", default="gpt-6.2-sol")
         archive_dir = os.environ.get("ARCHIVE_DIR", "./archive")
-        claude_timeout_seconds = _optional_positive_int("CLAUDE_TIMEOUT_SECONDS", default=300)
-        claude_effort = _optional_choice(
-            "CLAUDE_EFFORT", default="high", choices=_CLAUDE_EFFORT_CHOICES
-        )
+        codex_timeout_seconds = _optional_positive_int("CODEX_TIMEOUT_SECONDS", default=300)
+        codex_effort = _optional_choice("CODEX_EFFORT", default="high", choices=_EFFORT_CHOICES)
         news_feeds = _optional_url_tuple("NEWS_FEEDS")
         positions_tg_channels = _optional_tg_channel_tuple("POSITIONS_TG_CHANNELS")
         positions_x_accounts = _optional_x_handle_tuple("POSITIONS_X_ACCOUNTS")
@@ -642,10 +593,12 @@ class Config:
         relay_tg_channels = _optional_tg_channel_tuple("RELAY_TG_CHANNELS")
 
         translate_hu_enabled = _parse_bool(os.environ.get("TRANSLATE_HU_ENABLED", "false"))
-        translate_model = os.environ.get("TRANSLATE_MODEL", "claude-sonnet-5-5")
-        translate_model_fallback = os.environ.get("TRANSLATE_MODEL_FALLBACK", "claude-sonnet-4-6")
+        translate_model = _optional_model_id("TRANSLATE_MODEL", default="gpt-6.1-terra")
+        translate_model_fallback = _optional_model_id(
+            "TRANSLATE_MODEL_FALLBACK", default="gpt-6.2-sol", allow_empty=True
+        )
         translate_effort = _optional_choice(
-            "TRANSLATE_EFFORT", default="high", choices=_CLAUDE_EFFORT_CHOICES
+            "TRANSLATE_EFFORT", default="high", choices=_EFFORT_CHOICES
         )
         translate_timeout_seconds = _optional_positive_int("TRANSLATE_TIMEOUT_SECONDS", default=300)
 
@@ -657,11 +610,11 @@ class Config:
             "VERIFY_DAILY_MAX_WEB_OPS", default=20, minimum=1, maximum=100
         )
         # Unset/blank falls back to THIS run's own already-resolved
-        # anthropic_model/claude_effort (see the field's own comment for
+        # codex_model/codex_effort (see the field's own comment for
         # why that's a dynamic fallback, not a second hardcoded literal).
-        verify_daily_model = os.environ.get("VERIFY_DAILY_MODEL", "").strip() or anthropic_model
+        verify_daily_model = _optional_model_id("VERIFY_DAILY_MODEL", default=codex_model)
         verify_daily_effort = _optional_choice(
-            "VERIFY_DAILY_EFFORT", default=claude_effort, choices=_CLAUDE_EFFORT_CHOICES
+            "VERIFY_DAILY_EFFORT", default=codex_effort, choices=_EFFORT_CHOICES
         )
 
         polymarket_enabled = _parse_bool(os.environ.get("POLYMARKET_ENABLED", "false"))
@@ -687,17 +640,8 @@ class Config:
         context_max_per_run = _optional_int_in_range(
             "CONTEXT_MAX_PER_RUN", default=3, minimum=1, maximum=20
         )
-        context_model = os.environ.get("CONTEXT_MODEL", "sonnet")
+        context_model = _optional_model_id("CONTEXT_MODEL", default="gpt-6.2-sol")
         context_timeout_seconds = _optional_positive_int("CONTEXT_TIMEOUT_SECONDS", default=120)
-
-        anthropic_federation = _optional_federation()
-        fallback_models = _optional_model_id_tuple(
-            "FALLBACK_MODELS", default=("claude-opus-5-5", "claude-sonnet-5-5")
-        )
-        fallback_light_models = _optional_model_id_tuple(
-            "FALLBACK_LIGHT_MODELS", default=("claude-sonnet-5-5", "claude-haiku-5-5")
-        )
-        fallback_timeout_seconds = _optional_positive_int("FALLBACK_TIMEOUT_SECONDS", default=180)
 
         email_enabled = _parse_bool(os.environ.get("EMAIL_ENABLED", "true"))
 
@@ -793,10 +737,10 @@ class Config:
             x_enabled=x_enabled,
             x_cookies_path=x_cookies_path,
             x_cookies=x_cookies,
-            anthropic_model=anthropic_model,
+            codex_model=codex_model,
             archive_dir=archive_dir,
-            claude_timeout_seconds=claude_timeout_seconds,
-            claude_effort=claude_effort,
+            codex_timeout_seconds=codex_timeout_seconds,
+            codex_effort=codex_effort,
             translate_hu_enabled=translate_hu_enabled,
             translate_model=translate_model,
             translate_model_fallback=translate_model_fallback,
@@ -825,10 +769,6 @@ class Config:
             context_max_per_run=context_max_per_run,
             context_model=context_model,
             context_timeout_seconds=context_timeout_seconds,
-            anthropic_federation=anthropic_federation,
-            fallback_models=fallback_models,
-            fallback_light_models=fallback_light_models,
-            fallback_timeout_seconds=fallback_timeout_seconds,
             email_enabled=email_enabled,
             site_publish_url=site_publish_url,
             site_ingest_key=site_ingest_key,
@@ -867,7 +807,7 @@ def _require_positive_int(name: str) -> int:
     """Like _require_int, but also rejects zero and negative values.
 
     Used for settings that get handed straight to something that hangs or
-    misbehaves at 0/negative (e.g. SMTP_PORT, CLAUDE_TIMEOUT_SECONDS as
+    misbehaves at 0/negative (e.g. SMTP_PORT, CODEX_TIMEOUT_SECONDS as
     subprocess.run(timeout=...) -- a non-positive timeout there fires
     instantly on every summarize call, forever retrying the same backlog).
     A non-integer value is folded into the same "must be a positive
@@ -931,7 +871,7 @@ def _optional_positive_int(name: str, *, default: int) -> int:
     value that IS set but is 0, negative, or non-integer raises the same
     "must be a positive integer" message -- see _require_positive_int's
     docstring for why 0/negative must not reach the caller
-    (subprocess.run(timeout=...) for CLAUDE_TIMEOUT_SECONDS).
+    (subprocess.run(timeout=...) for CODEX_TIMEOUT_SECONDS).
     """
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
@@ -949,13 +889,13 @@ def _optional_choice(name: str, *, default: str, choices: tuple[str, ...]) -> st
     """Read an optional string env var, falling back to `default` if unset/blank.
 
     Also rejects any set value that isn't one of `choices` -- used for
-    CLAUDE_EFFORT, which is handed straight into the `claude -p` subprocess
-    argv (see run_claude in digest/summarize.py) as `--effort <value>`. The
+    CODEX_EFFORT, which is handed straight into the `codex exec` subprocess
+    argv (see run_codex in digest/summarize.py) as `--effort <value>`. The
     CLI itself would reject a bad value, but only after spawning the
     subprocess -- validating here at startup instead means a typo'd
-    CLAUDE_EFFORT fails fast, before any collector runs, with a clear error
+    CODEX_EFFORT fails fast, before any collector runs, with a clear error
     naming the valid set, rather than surfacing as an opaque non-zero exit
-    from `claude -p` deep inside a scheduled run. Unlike ConfigError's usual
+    from `codex exec` deep inside a scheduled run. Unlike ConfigError's usual
     contract, the offending value IS included in the message here: this
     setting is not a secret, and the invalid value is exactly the actionable
     detail a fixer needs.
@@ -986,7 +926,7 @@ def _optional_str(name: str, *, default: str) -> str:
     startup instead means a value with control characters fails fast,
     before any collector runs, with a clear error -- rather than bricking
     delivery only once a real digest tries to go out. Unlike ConfigError's
-    usual contract, the offending value is NOT echoed: unlike CLAUDE_EFFORT,
+    usual contract, the offending value is NOT echoed: unlike CODEX_EFFORT,
     the actionable detail here is just "which characters", not the value
     itself, and echoing raw control characters back into a log/error message
     is its own minor hygiene problem.
@@ -1013,7 +953,7 @@ def _optional_url_tuple(name: str) -> tuple[str, ...]:
     deep inside a scheduled run instead of a clear startup error. Unlike
     `_optional_choice`, the offending value is NOT echoed in the
     ConfigError -- feed URLs are owner config, not secrets, but there is no
-    strong need to echo them either (contrast CLAUDE_EFFORT, where the
+    strong need to echo them either (contrast CODEX_EFFORT, where the
     value IS the actionable detail), so this follows the default
     ConfigError contract of naming only the variable.
     """
@@ -1072,100 +1012,22 @@ def _optional_tg_channel_tuple(name: str) -> tuple[str, ...]:
     return names
 
 
-def _optional_model_id_tuple(name: str, *, default: tuple[str, ...]) -> tuple[str, ...]:
-    """Read an optional comma-separated list of Claude API model ids.
+def _optional_model_id(name: str, *, default: str, allow_empty: bool = False) -> str:
+    """Read an optional Codex model id (`gpt-...`); any other shape is a startup error.
 
-    Backs FALLBACK_MODELS and FALLBACK_LIGHT_MODELS (Config.fallback_models
-    / Config.fallback_light_models) -- both are Claude API "claude-..."
-    id lists with the identical validation need, so this parser
-    takes the env var NAME and its own `default` tuple rather than being
-    hardcoded to either one, mirroring `_optional_tg_channel_tuple`'s own
-    shape exactly.
-
-    UNSET (the env var is absent entirely) falls back to `default` -- the
-    owner's two chosen models for that tier. Explicitly EMPTY (set to "" or
-    all-whitespace) means "no fallback legs for this tier" instead, and is
-    deliberately DISTINCT from unset: an operator who wants the editorial
-    tier's chain but not the light tier's (or vice versa) needs a way to
-    say "off" for one without simply not mentioning it, which unset alone
-    cannot express (unset already means "give me the default two models").
-    `_optional_tg_channel_tuple` doesn't need this distinction -- its
-    unset AND blank cases both mean the same thing, "lane not configured",
-    because it has no non-empty default to fall back to.
-
-    Each surviving entry is validated against `digest.anthropic_api`'s
-    `validate_model_id` (single home for the "claude-..." shape -- see that
-    module for why it lives there, not a second copy here) and a ConfigError
-    NAMING the variable (never echoing the malformed value -- a model id
-    isn't a secret, but the house style here is "name the var, not the
-    value" regardless) is raised on the first bad
-    entry. Validated at startup rather than left to fail lazily: an
-    unvalidated typo'd model id would otherwise present as a fallback leg
-    that ALWAYS fails with the same AnthropicApiError, discovered only the
-    first time the primary itself fails and the chain actually needs that
-    leg -- which, for a rarely-exercised fallback path, could be weeks
-    into a live outage rather than at the next deploy.
+    A Claude model id left in the environment from before the move to Codex
+    would otherwise fail every model call of a scheduled run, long after
+    startup. Unset or blank means `default`, or "" when `allow_empty` is set.
+    The value is not echoed, as elsewhere in this module.
     """
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    if not raw.strip():
-        return ()
-    models = tuple(p.strip() for p in raw.split(",") if p.strip())
-    for model in models:
-        if not validate_model_id(model):
-            raise ConfigError(f"{name} entries must be valid Claude model ids (claude-...)")
-    return models
-
-
-_UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-_FEDERATION_ID_PATTERNS = {
-    "ANTHROPIC_FEDERATION_RULE_ID": re.compile(r"^fdrl_[A-Za-z0-9_-]+$"),
-    "ANTHROPIC_ORGANIZATION_ID": re.compile(rf"^{_UUID}$"),
-    "ANTHROPIC_SERVICE_ACCOUNT_ID": re.compile(r"^svac_[A-Za-z0-9_-]+$"),
-    "ANTHROPIC_FEDERATION_AUDIENCE": re.compile(rf"^api://{_UUID}$"),
-    "ANTHROPIC_FEDERATION_TENANT_ID": re.compile(rf"^{_UUID}$"),
-}
-_WORKSPACE_ID_RE = re.compile(r"^wrkspc_[A-Za-z0-9_-]+$")
-
-
-def _optional_federation() -> FederationConfig | None:
-    """Read the Claude API federation settings, all-or-nothing.
-
-    None of the five required variables set means the fallback chain is off
-    (Config.anthropic_federation's own comment). Some but not all set is a
-    ConfigError NAMING the missing variables: a half-configured chain would
-    otherwise look enabled and fail only when the primary does, which for a
-    rarely-exercised path could be weeks later. Every value is an identifier
-    from the Claude Console or Entra, not a credential, but the house style
-    still applies: errors name the variable, never echo its value.
-
-    ANTHROPIC_WORKSPACE_ID is optional (the rule's workspace is implied when
-    it covers exactly one). The managed identity's client id is read from
-    DIGEST_CLOUD_IDENTITY_CLIENT_ID, the value the Blob state client already
-    uses, so the two cannot drift apart.
-    """
-    values = {name: _optional_str_or_none(name) for name in _FEDERATION_ID_PATTERNS}
-    if not any(values.values()):
-        return None
-    missing = [name for name, value in values.items() if not value]
-    if missing:
-        raise ConfigError(f"Claude API federation needs all of: {', '.join(missing)}")
-    for name, pattern in _FEDERATION_ID_PATTERNS.items():
-        if not pattern.match(values[name]):
-            raise ConfigError(f"{name} is not a valid identifier")
-    workspace_id = _optional_str_or_none("ANTHROPIC_WORKSPACE_ID")
-    if workspace_id is not None and not _WORKSPACE_ID_RE.match(workspace_id):
-        raise ConfigError("ANTHROPIC_WORKSPACE_ID is not a valid identifier")
-    return FederationConfig(
-        rule_id=values["ANTHROPIC_FEDERATION_RULE_ID"],
-        organization_id=values["ANTHROPIC_ORGANIZATION_ID"],
-        service_account_id=values["ANTHROPIC_SERVICE_ACCOUNT_ID"],
-        audience=values["ANTHROPIC_FEDERATION_AUDIENCE"],
-        tenant_id=values["ANTHROPIC_FEDERATION_TENANT_ID"],
-        workspace_id=workspace_id,
-        identity_client_id=_optional_str_or_none("DIGEST_CLOUD_IDENTITY_CLIENT_ID"),
-    )
+    value = os.environ.get(name, default).strip()
+    if not value:
+        if allow_empty:
+            return ""
+        value = default
+    if not validate_model_id(value):
+        raise ConfigError(f"{name} must be a Codex model id (gpt-...)")
+    return value
 
 
 def _optional_x_handle_tuple(name: str) -> tuple[str, ...]:
@@ -1372,7 +1234,7 @@ def _optional_nonnegative_int(name: str, *, default: int) -> int:
 
     Used for TELEGRAM_NOTIFY_THREAD_ID -- a forum-topic thread id, where 0
     is a legitimate, meaningful value (see the field's own comment: 0 means
-    "post to the group root", not "unset"), unlike CLAUDE_TIMEOUT_SECONDS/
+    "post to the group root", not "unset"), unlike CODEX_TIMEOUT_SECONDS/
     SMTP_PORT where 0 is nonsensical and rejected by `_optional_positive_int`.
     Only negative values (which Telegram's API could never accept as a
     thread id) are rejected here.
@@ -1414,48 +1276,27 @@ def _optional_nonnegative_int_or_none(name: str) -> int | None:
     return value
 
 
-def claude_subprocess_env() -> dict[str, str]:
-    """Build a minimal environment ALLOWLIST for the `claude -p` subprocess.
+def codex_subprocess_env() -> dict[str, str]:
+    """Build the whole environment of the `codex exec` subprocess: an allowlist.
 
-    This reads os.environ, but it is not configuration reading -- it exists
-    so digest/summarize.py's run_claude() does not hand its child process the
-    full parent environment (which holds TG_SESSION, TG_API_HASH,
-    SMTP_PASSWORD, and friends). `claude -p` runs the full Claude Code agent
-    over scraped, untrusted Telegram/X text; a successful prompt injection
-    that induces a tool call would otherwise be able to read those secrets
-    straight out of its own environment. Only PATH and HOME (needed for the
-    CLI binary and its on-disk config to resolve), CLAUDE_CONFIG_DIR (the
-    CLI's own auth/config directory override, if the caller set one) and
-    CLAUDE_CODE_OAUTH_TOKEN (the CLI's credential) are passed through --
-    everything else, all secrets included, is deliberately withheld. USER is
-    included because the CLI's macOS Keychain-backed auth fails ("Not logged
-    in") without it -- found by live-testing the scrubbed env against the
-    real CLI.
+    This reads os.environ, but it is not configuration reading. It exists so
+    digest/codex_cli.py's `run_exec` does not hand its child the parent
+    environment, which holds TG_SESSION, TG_API_HASH, SMTP_PASSWORD and
+    friends. `codex exec` runs a full agent over scraped, untrusted Telegram/X
+    text; a prompt injection that induced a tool call could otherwise read
+    those secrets from its own environment.
 
-    CLAUDE_CODE_OAUTH_TOKEN is a credential, and forwarding it does widen
-    what a successful injection could read. It is forwarded anyway because
-    it is the CLI's OWN credential: withholding it does not protect anything,
-    it just makes the CLI fail with "Not logged in". The alternative it
-    replaced -- a long-lived login persisted in CLAUDE_CONFIG_DIR -- put the
-    same credential on disk inside a directory this same subprocess could
-    read, so the exposure is not new. run_claude() passes --tools "", so the
-    agent has no file or shell access to exfiltrate it with.
+    PATH and HOME let the CLI resolve its binary. CODEX_HOME names the
+    directory that holds the login (`auth.json`); unset, the CLI uses
+    `~/.codex`. The login is the CLI's own credential, so it cannot be
+    withheld, and the agent has no shell or file tool to read it with (see
+    `DISABLED_FEATURES` in digest/codex_cli.py).
 
-    Added 2026-08-29: the homelab moved these jobs off the interactive login
-    (it expires ~30 days after it is created and cannot be renewed) onto a
-    long-lived `claude setup-token` token. With the token withheld here and
-    the login gone, every summarize call failed "Not logged in".
-
-    The Claude API fallback's access is deliberately NOT in this allowlist
-    either: neither IDENTITY_ENDPOINT/IDENTITY_HEADER (the managed identity's
-    local token service, through which anything in the subprocess could mint
-    tokens for the runner identity -- Blob state and API credit) nor any
-    ANTHROPIC_* variable. `claude -p` never needs them, and the second
-    reason is a billing one, not only a secrecy one: an ANTHROPIC_API_KEY or
-    ANTHROPIC_AUTH_TOKEN reaching the CLI would take precedence over
-    CLAUDE_CODE_OAUTH_TOKEN and silently move every digest from the flat
-    subscription onto metered API billing. digest/anthropic_api.py's
-    `run_anthropic` runs in this codebase's own process, never in the CLI.
+    Deliberately not here: IDENTITY_ENDPOINT and IDENTITY_HEADER, through
+    which the subprocess could mint tokens for the runner identity (Blob state
+    and the login secret in Key Vault), and OPENAI_API_KEY, CODEX_API_KEY and
+    CODEX_ACCESS_TOKEN, any of which would move every digest off the
+    subscription onto metered API billing.
     """
-    allowed = ("PATH", "HOME", "USER", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN")
+    allowed = ("PATH", "HOME", "CODEX_HOME")
     return {k: os.environ[k] for k in allowed if k in os.environ}

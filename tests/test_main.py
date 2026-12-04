@@ -11,7 +11,6 @@ import pytest
 import digest.deliver as deliver_mod
 import digest.main as main_mod
 import digest.summarize as summarize_mod
-from digest.anthropic_api import FederationConfig
 from digest.collectors.base import CollectResult
 from digest.collectors.polymarket import PolymarketCollectResult
 from digest.config import Config
@@ -152,10 +151,10 @@ def _cfg() -> Config:
         digest_from="digest@4rgus.com",
         digest_from_name="Digest",
         digest_to="me@toomhorvath.com",
-        anthropic_model="claude-opus-5",
+        codex_model="claude-opus-5",
         archive_dir="./archive",
-        claude_timeout_seconds=300,
-        claude_effort="high",
+        codex_timeout_seconds=300,
+        codex_effort="high",
     )
 
 
@@ -278,9 +277,9 @@ def test_deliver_success_path_creates_digest_sends_marks_sent_and_archives(conn,
         recent_arcs="",
         **_kwargs,
     ):
-        # cfg.claude_effort must reach summarize() unchanged -- the only hop
-        # between Config.claude_effort and the eventual `--effort` argv flag
-        # in digest/summarize.py's run_claude.
+        # cfg.codex_effort must reach summarize() unchanged -- the only hop
+        # between Config.codex_effort and the eventual `--effort` argv flag
+        # in digest/summarize.py's run_codex.
         summarize_calls.append(effort)
         return "## Needs attention\n...", [], [], _MODEL_RUN
 
@@ -317,7 +316,7 @@ def test_deliver_success_path_creates_digest_sends_marks_sent_and_archives(conn,
     ok = _deliver(conn, _cfg(), [])
 
     assert ok is True
-    assert summarize_calls == ["high"]  # cfg.claude_effort threaded through
+    assert summarize_calls == ["high"]  # cfg.codex_effort threaded through
     assert sent["body_md"] == "## Needs attention\n..."
     assert "2 items" in sent["subject"]
     assert sent["allowed_urls"] == {"https://t.me/c/123/1", "https://t.me/c/123/2"}
@@ -331,7 +330,7 @@ def test_deliver_success_path_creates_digest_sends_marks_sent_and_archives(conn,
 
 
 def test_deliver_end_to_end_strips_deltas_fence_before_storage_and_persists_them(conn, monkeypatch):
-    # PLAN.md §11.3 integration: runs the REAL summarize() (only run_claude
+    # PLAN.md §11.3 integration: runs the REAL summarize() (only run_codex
     # is mocked, unlike every other test in this file which mocks
     # main_mod.summarize directly) so extract_deltas, map_deltas_to_slugs,
     # and write_deltas all execute for real. Proves the single-choke-point
@@ -350,7 +349,7 @@ def test_deliver_end_to_end_strips_deltas_fence_before_storage_and_persists_them
         '"now": "The Fed held instead."}]\n'
         "```\n"
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: raw_model_output)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: raw_model_output)
     monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
     monkeypatch.setattr(main_mod, "archive", lambda *a, **k: None)
 
@@ -377,7 +376,7 @@ def test_deliver_end_to_end_strips_deltas_fence_before_storage_and_persists_them
 
 def test_deliver_end_to_end_strips_arcs_fence_before_storage_and_persists_them(conn, monkeypatch):
     # Stable-arc-keys integration, mirrors the deltas end-to-end test
-    # immediately above: runs the REAL summarize() (only run_claude is
+    # immediately above: runs the REAL summarize() (only run_codex is
     # mocked) so extract_arc_keys, derive_topics(body_md, arc_keys), and
     # write_arc_keys all execute for real. Proves the single-choke-point
     # claim: the raw model output's ```arcs fence must never reach
@@ -391,7 +390,7 @@ def test_deliver_end_to_end_strips_arcs_fence_before_storage_and_persists_them(c
         "More vessels were diverted this week.\n\n"
         '```arcs\n[{"heading": "Hormuz tension escalates", "key": "hormuz"}]\n```\n'
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: raw_model_output)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: raw_model_output)
     monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
     monkeypatch.setattr(main_mod, "archive", lambda *a, **k: None)
 
@@ -421,7 +420,7 @@ def test_deliver_arc_keys_dropped_when_heading_matches_no_real_section(conn, mon
         "## Real section\n\nSomething happened.\n\n"
         '```arcs\n[{"heading": "A heading that does not exist", "key": "ghost-key"}]\n```\n'
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: raw_model_output)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: raw_model_output)
     monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
     monkeypatch.setattr(main_mod, "archive", lambda *a, **k: None)
 
@@ -447,7 +446,7 @@ def test_deliver_reuses_recent_arc_key_across_two_runs(conn, monkeypatch):
         "## Hormuz tension escalates\n\nMore vessels diverted.\n\n"
         '```arcs\n[{"heading": "Hormuz tension escalates", "key": "hormuz"}]\n```\n'
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: first_output)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: first_output)
     monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
     monkeypatch.setattr(main_mod, "archive", lambda *a, **k: None)
     assert _deliver(conn, _cfg(), []) is True
@@ -466,7 +465,7 @@ def test_deliver_reuses_recent_arc_key_across_two_runs(conn, monkeypatch):
             '```arcs\n[{"heading": "Naval buildup near the strait", "key": "hormuz"}]\n```\n'
         )
 
-    monkeypatch.setattr(summarize_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(summarize_mod, "run_codex", fake_run_claude)
     assert _deliver(conn, _cfg(), []) is True
 
     # The second run's own prompt must have offered "hormuz" back for reuse.
@@ -491,7 +490,7 @@ def test_deliver_deltas_dropped_when_heading_matches_no_real_section(conn, monke
         '[{"heading": "A heading that does not exist", "previously": "old", "now": "new"}]\n'
         "```\n"
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: raw_model_output)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: raw_model_output)
     monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
     monkeypatch.setattr(main_mod, "archive", lambda *a, **k: None)
 
@@ -525,7 +524,7 @@ def test_run_daily_prompt_never_ingests_deltas_content(conn, monkeypatch, tmp_pa
         '"now": "The Fed held instead."}]\n'
         "```\n"
     )
-    monkeypatch.setattr(summarize_mod, "run_claude", lambda *a, **k: raw_model_output)
+    monkeypatch.setattr(summarize_mod, "run_codex", lambda *a, **k: raw_model_output)
     monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
     monkeypatch.setattr(main_mod, "archive", lambda *a, **k: None)
     ok = _deliver(real_conn, _cfg(), [])
@@ -541,10 +540,10 @@ def test_run_daily_prompt_never_ingests_deltas_content(conn, monkeypatch, tmp_pa
     # Deliberately do NOT monkeypatch main_mod.summarize_daily here (unlike
     # every other run_daily test in this file) -- the real summarize_daily
     # must run so build_daily_prompt actually executes and this test can
-    # capture its real output via daily_mod.run_claude below.
+    # capture its real output via daily_mod.run_codex below.
     from digest import daily as daily_mod
 
-    monkeypatch.setattr(daily_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(daily_mod, "run_codex", fake_run_claude)
     monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
     monkeypatch.setattr(deliver_mod, "publish_to_site", lambda *a, **k: None)
     monkeypatch.setattr(deliver_mod, "send_telegram_tldr", lambda *a, **k: None)
@@ -592,7 +591,7 @@ def test_deliver_logs_digest_delivery_line_matching_success_path(conn, monkeypat
 
 def test_deliver_translate_hu_disabled_skips_translation_entirely(conn, monkeypatch):
     # TRANSLATE_HU_ENABLED=false (the default, via plain _cfg()) must mean
-    # translate_digest -- and by extension the run_claude call inside it --
+    # translate_digest -- and by extension the run_codex call inside it --
     # is never even invoked.
     commit_new_items(conn, [_item("1")], {("telegram", "123"): "1"})
     monkeypatch.setattr(
@@ -642,7 +641,7 @@ def test_deliver_translate_hu_enabled_stores_translation_before_channels(conn, m
     assert body_md == "**TL;DR:** hi\n\n## S\n\nx"
     assert allowed_urls == {"https://t.me/c/123/1"}
     assert model == "sonnet"
-    assert timeout_seconds == cfg.claude_timeout_seconds
+    assert timeout_seconds == cfg.codex_timeout_seconds
     # _deliver must thread cfg.translate_model_fallback through to
     # translate_digest's fallback_model kwarg.
     assert fallback_model == cfg.translate_model_fallback
@@ -3372,9 +3371,9 @@ def test_run_daily_happy_path_creates_and_delivers_daily_digest(conn, monkeypatc
     assert ok is True
     assert len(daily_calls) == 1
     call = daily_calls[0]
-    assert call["model"] == cfg.anthropic_model
-    assert call["timeout_seconds"] == cfg.claude_timeout_seconds
-    assert call["effort"] == cfg.claude_effort
+    assert call["model"] == cfg.codex_model
+    assert call["timeout_seconds"] == cfg.codex_timeout_seconds
+    assert call["effort"] == cfg.codex_effort
     # allowed_urls is the UNION of both source window digests' stamped item URLs.
     assert len(call["allowed_urls"]) == 8
 
@@ -4156,7 +4155,7 @@ def test_run_daily_flag_on_summarize_error_from_verify_ships_draft_with_banner(
 ):
     # The other of the two documented failure shapes: verify_daily's own
     # validate_output call raised SummarizeError (output that fails the
-    # daily contract) rather than run_claude_verify raising
+    # daily contract) rather than run_codex_verify raising
     # VerificationUnavailable -- both must route to the identical soft-fail.
     db_path = _verify_daily_setup(conn, tmp_path, monkeypatch)
 
@@ -4348,9 +4347,9 @@ def test_run_weekly_happy_path_creates_and_delivers_weekly_digest(conn, monkeypa
     assert ok is True
     assert len(weekly_calls) == 1
     call = weekly_calls[0]
-    assert call["model"] == cfg.anthropic_model
-    assert call["timeout_seconds"] == cfg.claude_timeout_seconds
-    assert call["effort"] == cfg.claude_effort
+    assert call["model"] == cfg.codex_model
+    assert call["timeout_seconds"] == cfg.codex_timeout_seconds
+    assert call["effort"] == cfg.codex_effort
     # summarize_weekly is given the two DAILY rows, in ascending id order.
     assert [row[3] for row in call["daily_rows"]] == ["daily one", "daily two"]
     # allowed_urls is the union of the WINDOW digest's own stamped item
@@ -4696,107 +4695,3 @@ def test_deliver_channels_hidden_channel_does_not_suppress_the_others(conn, monk
 
     assert ok is True
     assert emailed == ["sent"]
-
-
-# --- Claude API fallback chain wiring (digest/main.py's _fallback_legs) ---
-
-_FEDERATION = FederationConfig(
-    rule_id="fdrl_test",
-    organization_id="11111111-2222-3333-4444-555555555555",
-    service_account_id="svac_test",
-    audience="api://11111111-2222-3333-4444-555555555555",
-    tenant_id="99999999-8888-7777-6666-555555555555",
-)
-
-
-def test_deliver_summarize_receives_fallback_legs_when_federation_configured(conn, monkeypatch):
-    commit_new_items(conn, [_item("1")], {("telegram", "123"): "1"})
-    captured = {}
-
-    def fake_summarize(*args, **kwargs):
-        captured["fallbacks"] = kwargs.get("fallbacks")
-        return "## Needs attention\n...", [], [], _MODEL_RUN
-
-    monkeypatch.setattr(main_mod, "summarize", fake_summarize)
-    monkeypatch.setattr(main_mod, "archive", lambda *a, **k: None)
-    monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
-
-    cfg = replace(_cfg(), anthropic_federation=_FEDERATION)
-    ok = _deliver(conn, cfg, [])
-
-    assert ok is True
-    assert captured["fallbacks"] != ()
-    assert all(leg.model in cfg.fallback_models for leg in captured["fallbacks"])
-    assert all(leg.federation is _FEDERATION for leg in captured["fallbacks"])
-
-
-def test_deliver_summarize_receives_empty_fallbacks_when_federation_unconfigured(conn, monkeypatch):
-    commit_new_items(conn, [_item("1")], {("telegram", "123"): "1"})
-    captured = {}
-
-    def fake_summarize(*args, **kwargs):
-        captured["fallbacks"] = kwargs.get("fallbacks")
-        return "## Needs attention\n...", [], [], _MODEL_RUN
-
-    monkeypatch.setattr(main_mod, "summarize", fake_summarize)
-    monkeypatch.setattr(main_mod, "archive", lambda *a, **k: None)
-    monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
-
-    cfg = _cfg()  # anthropic_federation defaults to None -- unconfigured
-
-    ok = _deliver(conn, cfg, [])
-
-    assert ok is True
-    assert captured["fallbacks"] == ()
-
-
-def test_deliver_translate_digest_receives_fallback_legs_when_federation_configured(
-    conn, monkeypatch
-):
-    commit_new_items(conn, [_item("1")], {("telegram", "123"): "1"})
-    monkeypatch.setattr(
-        main_mod, "summarize", lambda *a, **k: ("**TL;DR:** hi\n\n## S\n\nx", [], [], _MODEL_RUN)
-    )
-    monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
-    monkeypatch.setattr(main_mod, "archive", lambda *a, **k: None)
-
-    captured = {}
-
-    def fake_translate(*args, **kwargs):
-        captured["fallbacks"] = kwargs.get("fallbacks")
-        return "**TL;DR:** szia\n\n## Sz\n\ny", _MODEL_RUN
-
-    monkeypatch.setattr(main_mod, "translate_digest", fake_translate)
-
-    cfg = replace(_cfg(), translate_hu_enabled=True, anthropic_federation=_FEDERATION)
-    ok = _deliver(conn, cfg, [])
-
-    assert ok is True
-    assert captured["fallbacks"] != ()
-    assert all(leg.model in cfg.fallback_light_models for leg in captured["fallbacks"])
-    assert all(leg.federation is _FEDERATION for leg in captured["fallbacks"])
-
-
-def test_deliver_translate_digest_receives_empty_fallbacks_when_federation_unconfigured(
-    conn, monkeypatch
-):
-    commit_new_items(conn, [_item("1")], {("telegram", "123"): "1"})
-    monkeypatch.setattr(
-        main_mod, "summarize", lambda *a, **k: ("**TL;DR:** hi\n\n## S\n\nx", [], [], _MODEL_RUN)
-    )
-    monkeypatch.setattr(deliver_mod, "send_digest", lambda *a, **k: None)
-    monkeypatch.setattr(main_mod, "archive", lambda *a, **k: None)
-
-    captured = {}
-
-    def fake_translate(*args, **kwargs):
-        captured["fallbacks"] = kwargs.get("fallbacks")
-        return "**TL;DR:** szia\n\n## Sz\n\ny", _MODEL_RUN
-
-    monkeypatch.setattr(main_mod, "translate_digest", fake_translate)
-
-    cfg = replace(_cfg(), translate_hu_enabled=True)  # anthropic_federation unset
-    ok = _deliver(conn, cfg, [])
-
-    assert ok is True
-    assert captured["fallbacks"] == ()

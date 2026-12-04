@@ -128,6 +128,6 @@ A monthly budget on the runtime resource group also notifies the owner; it
 does not cap spending. The homelab Loki and
 Grafana no longer receive this service's logs. In practice, in order of what is
 known to work: the digest doesn't arrive or arrives with a visible per-source
-failure banner, and the alert above should say so when a run failed. There is no metrics
-pipeline, no tracing, and no dashboard for this service. See **Observability
-Architecture**, later in this document.
+failure banner, and the alert above should say so when a run failed. There is
+no metrics pipeline, no tracing, and no dashboard for this service. See
+**Observability Architecture**, later in this document.

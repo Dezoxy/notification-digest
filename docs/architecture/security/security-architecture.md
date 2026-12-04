@@ -15,7 +15,7 @@ region (West Europe), and exposes no listener
 ([A-04](../requirements/assumptions.md)). The Digest Runner never listens on a
 port; it is a finite Azure Container Apps job that starts on a cron schedule,
 makes only outbound connections (to Telegram, X, Patreon, Polymarket,
-Hacker News, RSS feeds, the Claude CLI, the Claude API (fallback), the News
+Hacker News, RSS feeds, the Codex CLI (which calls OpenAI), the News
 Site, and optionally an SMTP relay), and exits. Polymarket is
 reached through the owner's own Egress Proxy (a Cloudflare Worker) rather than
 directly ([ADR 10](../decisions/0010-route-blocked-collectors-through-egress-proxies.md)).
@@ -43,8 +43,7 @@ to what" below.
 | Digest Runner | X | `X_COOKIES_PATH` / `X_COOKIES` (owner's session cookie), via `twifork` (twikit fork) | Read access to the owner's own notifications timeline. Unofficial API; no sanctioned alternative exists at this tier ([C-03](../requirements/constraints.md)) |
 | Digest Runner | Polymarket, through `polymarket-proxy` | `POLYMARKET_PROXY_KEY` in an `x-proxy-key` header | Read access to market prices over `/markets` only; no account credential is involved. polymarket.com is ISP-blocked in Hungary |
 | Digest Runner | Patreon | `PATREON_SESSION_COOKIE` (owner's own paid-tier session) | Read access to one campaign's paid-tier posts |
-| Digest Runner | Claude CLI | `CLAUDE_CODE_OAUTH_TOKEN`, forwarded to the `claude -p` subprocess | Summarizes each window on the owner's flat-fee subscription ([C-08](../requirements/constraints.md)) |
-| Digest Runner | Claude API (fallback only) | No stored credential: the job's managed identity trades its token with Entra, through a federated credential on a dedicated audience app registration, for a short-lived app token, then exchanges that at Anthropic (Workload Identity Federation) for a short-lived access token, once per fallback call ([ADR 9](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md)) | Re-runs a failed summarization against prepaid API credits. The federation rule matches the audience app's service principal object ID (the managed identity is trusted only by Entra, via the federated credential on that app); the service account sits in a dedicated workspace with a monthly spend limit |
+| Digest Runner | Codex CLI | The Codex login (`auth.json`), kept as one Key Vault secret and restored into `CODEX_HOME` for each job that calls the model. The `codex exec` subprocess receives only `PATH`, `HOME` and `CODEX_HOME`. No API key exists ([ADR 16](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)) | Summarizes each window on the owner's flat-fee ChatGPT subscription ([C-08](../requirements/constraints.md)). The login is an account-wide credential, not one limited to model calls. The runner has Key Vault Secrets Officer on that one secret, because the CLI rewrites the login when it refreshes its tokens |
 | Digest Runner | News Site | `SITE_INGEST_KEY` sent as the `x-ingest-key` header on `PUT /ingest/:id` | Write-only: upsert one digest by id. Compared with hash-then-`timingSafeEqual`; the Worker fails closed (401) if the key is unset |
 | Digest Runner | SMTP relay | `SMTP_USER` / `SMTP_PASSWORD` | Sends the digest as e-mail. Implemented and still the default, but disabled in production |
 | Digest Runner | Azure Blob state, digest Key Vault | The runner's user-assigned managed identity (`notification-digest-runner`); Entra RBAC on the runtime container and on the digest Key Vault. Shared-key access to the storage accounts is disabled | Reads and writes the runtime state bundle and holds the Blob lease; resolves the Key Vault references that become job secrets. A separate backup-writer identity, attached only to the `backup` job, writes the independent backup account ([ADR 8](../decisions/0008-isolate-digest-azure-state-and-secrets.md)) |
@@ -87,8 +86,16 @@ Secrets in play, by where they end up:
 - **The News Site's own secrets** (`SITE_TOKEN`, `INGEST_KEY`, `API_TOKEN`,
   `MCP_TOKEN`): set with
   `wrangler secret put`, never in `wrangler.jsonc` or source.
-- **The `claude -p` OAuth token, the SMTP password, the GHCR pull token**:
-  standard service-style credentials, all Key Vault-sourced.
+- **The SMTP password, the GHCR pull token**: standard service-style
+  credentials, all Key Vault-sourced.
+- **The Codex login** is the exception to "service-style": it is a file that
+  the CLI rewrites on every token refresh, and it is valid for the owner's whole
+  ChatGPT account. It is the Key Vault secret `digest-codex-auth`. The runner
+  keeps Secrets User on the vault and has Secrets Officer on that one secret.
+  A job that calls the model restores it after it holds the state lease and
+  stores a changed file back as a new version before it releases the lease, so
+  one login serves all seven such jobs without two jobs refreshing it at once
+  ([Codex login](../../azure-migration.md#codex-login)).
 - **Deploy-time exposure in a public repository.** The repository and its
   workflow logs are world-readable. Plan and apply logs print the plain job
   settings as `(sensitive value)`, because `infra/azure/main.tf` marks their
@@ -99,16 +106,21 @@ Secrets in play, by where they end up:
   its variables file and binary plan hold the nonsecret settings in clear while
   it exists, and it is deleted once the plan is applied, or after one day at most
   ([Public repository](../../azure-migration.md#public-repository)).
-- **No Anthropic API credential exists.** The Claude API fallback uses
-  workload identity federation: the rule, organization, service-account,
-  audience and Entra tenant identifiers are configuration, not secrets, and
-  the access token it yields lives only in memory for one call. The
-  `claude -p` subprocess environment allowlist withholds
-  `IDENTITY_ENDPOINT`/`IDENTITY_HEADER` (the managed identity's token service, which could mint tokens for the runner
-  identity) and every `ANTHROPIC_*` variable. That is also a billing control:
-  an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` reaching the CLI would
-  override `CLAUDE_CODE_OAUTH_TOKEN` and move every digest onto metered API
-  billing. `AnthropicApiError` never carries a response body, token or URL.
+- **No API key exists, and the agent is locked down.** `codex exec` is a coding
+  agent, and its prompt is built from scraped Telegram and X text. The
+  controls are in `digest/codex_cli.py`: a read-only sandbox, an empty
+  temporary working directory, no user config or rules, an ephemeral session,
+  web search off except in the verification call, and the shell, browser,
+  computer, apps, plugins and memory features disabled by name. With no shell,
+  the agent has no tool to read `auth.json`. The subprocess environment
+  allowlist (`codex_subprocess_env`) passes `PATH`, `HOME` and `CODEX_HOME`
+  only: no secret and no managed-identity endpoint reach it. That is also a
+  billing control, because no key can move a call to paid API billing, and
+  Terraform rejects `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`,
+  `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` as secret names. Errors and
+  logs never carry CLI output. Not yet observed: a scheduled digest on the
+  Azure jobs, and the Key Vault round trip against the real vault (tested with
+  a fake vault only). Decision: [ADR 16](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md).
 
 At rest, one secret persists as a plain file rather than only living in
 process memory: the X cookie jar. The collector rewrites it as the session

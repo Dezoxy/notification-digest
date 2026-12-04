@@ -12,11 +12,16 @@ Production runs the existing release image as nine finite Container Apps Jobs
 in West Europe, with 0.5 vCPU, 1 GiB, no platform retries and a 50-minute
 platform timeout. The runner allows at most ten minutes waiting
 for the lease and 35 minutes of active work, then fences the process group.
-It preserves `CLAUDE_CODE_OAUTH_TOKEN` subscription authentication, models,
-effort, prompts, translations and verification; fallbacks move from OpenRouter
-to the Claude API over workload identity federation (no key; see
-[Claude API fallback](#claude-api-fallback-workload-identity-federation)). The owner
-requested the current Claude CLI, so the migration image now pins **2.1.294**
+Since 2026-12-03 every model call is `codex exec` on the ChatGPT subscription
+login, with no fallback provider (see [Codex login](#codex-login) and
+[ADR 16](architecture/decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md));
+the rest of this paragraph is the cutover record of the Claude CLI it replaced.
+The cutover preserved `CLAUDE_CODE_OAUTH_TOKEN` subscription authentication,
+models, effort, prompts, translations and verification; fallbacks moved from
+OpenRouter to the Claude API over workload identity federation (no key;
+[ADR 9](architecture/decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md)).
+The owner
+requested the current Claude CLI, so the migration image then pinned **2.1.294**
 (the official npm latest and Anthropic release verified on 2026-10-08). That
 release requires Node >=22: the Dockerfile copies Node/npm from the official
 Node 22 Bookworm image pinned by tag and digest, with only its runtime libraries.
@@ -44,6 +49,14 @@ runtime, memory or cost.
 A hosting change does not remove subscription contention with other
 applications using the same account.
 
+Status on 2026-12-03: the model calls moved from the Claude CLI to the Codex
+CLI on a ChatGPT subscription login, and the Claude API fallback was removed
+([ADR 16](architecture/decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)).
+The paragraphs above stay as the record of the cutover; what runs now is in
+[Codex login](#codex-login). Not recorded yet: a scheduled digest summarized by
+Codex on the Azure jobs, the login round trip against the real vault, and an
+output-quality comparison with the Claude digests.
+
 ## Subscription, state and secret ownership
 
 Use the existing Azure subscription for this single-owner workload. Choose its
@@ -60,7 +73,7 @@ Both kinds of state live in Azure:
 | Runtime Blob Storage in the app resource group | Canonical SQLite/cookie/archive state generations (legacy bundles or chunked snapshots, see [State formats and rollout](#state-formats-and-rollout)) and retained backups | Terraform manages resources; runner has Blob Data Contributor on `digest-state` only |
 | Separate Blob Storage in a backend resource group | Terraform state and Blob-lease locking | Bootstrapped outside the app stack; deployment identity has access to `terraform-state`; runner has none |
 | Separate backup account/resource group | Daily independent runtime bundle/manifest copies | App Terraform creates the resources; only the backup job has the backup-writer identity; ordinary runner/pruner cannot access it |
-| Dedicated digest Key Vault in the app resource group | Subscription OAuth, sessions, publication/collector credentials and GHCR pull token | Terraform manages the vault and roles, never secret values; runner has Secrets User on this vault only |
+| Dedicated digest Key Vault in the app resource group | The Codex login, sessions, publication/collector credentials and GHCR pull token | Terraform manages the vault and roles, never secret values; runner has Secrets User on this vault only, plus Secrets Officer on the one Codex login secret |
 
 The runtime manifest is authoritative between jobs; `/data` is the temporary
 working copy during an execution. Terraform state is separate from application
@@ -222,10 +235,10 @@ The app configuration was rendered offline from the declared homelab defaults
 and host overrides on 2026-10-08. Recheck the baseline against final live
 configuration before cutover: collector flags, feeds/allowlists, topics,
 model/effort/budgets, translation, verification, context, delivery channels and
-fallback omission semantics. The fallback chain exists only when the five
-`ANTHROPIC_*` federation identifiers are set; with them set, leaving
-`FALLBACK_MODELS` unset retains the app's defaults and an empty value disables
-that tier. Azure env values are literal: keep
+the translation retry model. Terraform rejects `ANTHROPIC_*`, `CLAUDE_*` and
+`FALLBACK_*` keys in `app_env`: the app would ignore them silently, and a
+dropped `CLAUDE_TIMEOUT_SECONDS` would cut the model timeout back to its
+default. Azure env values are literal: keep
 `$FET,$ASI` as single dollars, unlike homelab Compose env-file escaping.
 
 Choose globally unique names for the runtime storage account, **different**
@@ -606,207 +619,95 @@ newer image has not migrated the state. Once it has, recovery is a restore from 
 daily backup (see [Interrupted runs and recovery](#interrupted-runs-and-recovery)),
 not an image rollback.
 
-## Claude API fallback (workload identity federation)
+## Codex login
 
-The summarizer's primary call is `claude -p` on the subscription. When it fails
-(safeguards refusal, usage limit, timeout, empty output) the same prompt is
-retried against the Claude API, billed to prepaid API credits, in the order of
-`FALLBACK_MODELS` (editorial tier: `claude-opus-5-5,claude-sonnet-5-5`) or
-`FALLBACK_LIGHT_MODELS` (translation and arc context:
-`claude-sonnet-5-5,claude-haiku-5-5`). There is **no API key**. The runner's
-user-assigned managed identity (`notification-digest-runner`) trades its own
-token with Entra for a short-lived token of a dedicated app registration
-(`api://<APP_ID>`), exchanges that at `https://api.anthropic.com/v1/oauth/token`
-(RFC 7523 jwt-bearer, Anthropic Workload Identity Federation) for a short-lived
-access token and calls `/v1/messages` with it, once per fallback call. The
-decision and its alternatives are
-[ADR 9](architecture/decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md).
+Every model call is `codex exec` on the owner's ChatGPT subscription
+([ADR 16](architecture/decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)).
+Codex has no long-lived subscription token: the login is a file, `auth.json`,
+which the CLI rewrites whenever it refreshes its tokens. The jobs keep it as
+one Key Vault secret, `digest-codex-auth` (`codex_auth_secret_name`):
 
-**Why two hops inside Entra.** Asking the managed identity for the audience
-directly looks simpler and is what Anthropic's Azure guide shows, but it cannot
-work here. That token lives 86,700 s between `iat` and `exp` (measured), and
-Anthropic rejects an assertion longer than the issuer's maximum JWT lifetime
-with the deny reason `jwt_lifetime_too_long`. The Claude Console accepts at
-most 86,400 s for that limit, and the Admin API, which accepts up to 176,400 s,
-is not available to individual organizations (every call returns 404). So the
-managed identity's token is presented to Entra as a client assertion, through a
-federated identity credential on the app registration, and Entra returns an
-ordinary app token that lives 3,900 s. Anthropic therefore sees the app's
-service principal, and the managed identity is trusted only by Entra.
+1. A job that calls the model (every job except `relay` and `backup`) first
+   takes the state lease and restores the state. Then `digest/cloud_run.py`
+   reads the secret with the runner identity and writes it to `CODEX_HOME`
+   (`/home/digest/.codex`).
+2. The `codex` process receives `PATH`, `HOME` and `CODEX_HOME` and nothing
+   else (`codex_subprocess_env`). No API key and no managed-identity endpoint
+   can reach it, so a call cannot move to paid API billing. Terraform also
+   rejects `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` in
+   `secret_names`.
+3. Before the job releases the lease, a changed `auth.json` is stored back as a
+   new secret version, but only when the vault still holds the version the job
+   restored.
 
-The chain is off until all five required variables are set. Everything below is
-identifiers, not secrets: nothing Anthropic-related is stored in the vault, and
-the `digest-openrouter-api-key` secret is no longer used. An expired or
-misconfigured federation fails **only at fallback time, never at startup**, so
-the smoke test in step 5 is part of the setup, not an optional extra.
+The lease is what makes one login safe for seven jobs: only one of them runs at
+a time, so two jobs never refresh the same login at once.
 
-### Setup
+There is no fallback provider. What the log shows:
 
-1. **Entra app and federated credential.** Register one app that is both the
-   token audience and the identity Anthropic will see, then let the runner's
-   managed identity act as it:
+| Line | Meaning |
+|---|---|
+| `error_type=CodexLoginUnavailable failure_stage=codex_login` | The secret could not be read or is not a login file. The job still runs, so collection and state continue; its model calls fail and are reported as summarization failures. |
+| `codex exec failed (auth)` | The login was restored but no longer works. Seed a new one. |
+| `codex exec failed (usage_limit)` | The subscription's limit was hit. Nothing to fix; later runs retry. |
+| `codex_login event=stored` | A refreshed login was saved. |
+| `codex_login event=conflict` | A new login was seeded while the job ran. Yours is kept. |
+| `error_type=CodexLoginNotStored failure_stage=codex_login` | A refreshed login was lost. The next job will most likely need a new one. |
+| `codex usage: model=... input_tokens=... output_tokens=...` | One call's token counts. The subscription reports no cost. |
 
-   ```sh
-   APP_ID=$(az ad app create --display-name claude-api-federation \
-     --sign-in-audience AzureADMyOrg --query appId -o tsv)
-   az ad sp create --id "$APP_ID"
-   az rest --method PATCH \
-     --uri "https://graph.microsoft.com/v1.0/applications(appId='$APP_ID')" \
-     --headers "Content-Type=application/json" \
-     --body "{\"identifierUris\":[\"api://$APP_ID\"],\"api\":{\"requestedAccessTokenVersion\":2}}"
-   az ad app show --id "$APP_ID" \
-     --query "{uris:identifierUris, tokenVersion:api.requestedAccessTokenVersion}" -o json
+The first, second and sixth are `cloud_job event=failure` lines or lead to one,
+so the existing failure alert fires. A job killed by the platform timeout after
+the CLI refreshed the login, and before the store, also loses that refresh.
 
-   RUNNER_OID=$(az identity show --name notification-digest-runner \
-     --resource-group <APP_RESOURCE_GROUP> --query principalId -o tsv)
-   az ad app federated-credential create --id "$APP_ID" --parameters "{
-     \"name\": \"digest-runner-managed-identity\",
-     \"issuer\": \"https://login.microsoftonline.com/<TENANT_ID>/v2.0\",
-     \"subject\": \"$RUNNER_OID\",
-     \"audiences\": [\"api://AzureADTokenExchange\"]}"
+This login is a credential for the whole ChatGPT account, not only for model
+calls. It belongs to these jobs alone: never put the `auth.json` of another
+machine or job in the vault, because whichever copy refreshes first invalidates
+the other. Prompts carry collected Telegram and X text to OpenAI under the
+account's ChatGPT terms, outside the EU; check the account's data controls
+(model training off) before going live.
 
-   az ad sp show --id "$APP_ID" --query id -o tsv   # the object ID the rule matches
-   ```
+### Seed or replace the login
 
-   The Graph call sets the identifier URI and `requestedAccessTokenVersion=2`
-   in one step, which makes the tokens v2.0 as the rule below assumes.
-   Anthropic's guide uses `az ad app update --set
-   api.requestedAccessTokenVersion=2` instead, but that fails on a freshly
-   created app (`Couldn't find 'api' in ''`) because the `api` property does not
-   exist yet, and it leaves the URI and version unset; the `show` is there to
-   catch exactly that. The federated credential names exactly one subject, the
-   runner identity's object ID, so no other identity in the tenant can act as
-   the app. Select the tenant and subscription explicitly.
+On a trusted machine, with a login nothing else uses:
 
-2. **Claude Console** (Settings, Workload identity, Connect workload, Microsoft
-   Entra ID):
-   - Issuer `https://login.microsoftonline.com/<TENANT_ID>/v2.0` (the v2.0
-     selector, discovery mode). Leave its maximum JWT lifetime at the wizard's
-     7500 s: the app token lives 3,900 s.
-   - A service account placed in a **dedicated workspace with a monthly spend
-     limit**. That limit is the only cap on the cost if every call falls
-     through; nothing in the code caps spend.
-   - A federation rule on that service account matching the **app's service
-     principal**, not the managed identity: subject pattern and claim `oid` =
-     the object ID printed by the last command of step 1, expected audience =
-     `<APP_ID>` (the bare GUID, not the `api://` form). The wizard's "Object
-     (principal) ID" field fills both the subject and `oid`. Never use a
-     wildcard or partial subject. Keep the rule's own **Token lifetime** at 10
-     minutes: it bounds the Anthropic token that comes back, and the app uses a
-     fresh one per call.
-   - Note the rule ID (`fdrl_...`), organization ID (a UUID), service account ID
-     (`svac_...`) and, optionally, the workspace ID (`wrkspc_...`).
+```bash
+export CODEX_HOME="$(mktemp -d)"
+codex login --device-auth -c cli_auth_credentials_store=file
+az keyvault secret set --vault-name DIGEST_VAULT --name digest-codex-auth \
+  --file "$CODEX_HOME/auth.json" --content-type application/json --output none
+rm -rf "$CODEX_HOME"; unset CODEX_HOME
+```
 
-3. **Variables.** Add the non-secret values to `app_env` in the
-   `AZURE_TERRAFORM_VARS_JSON` secret of the `azure-plan` GitHub environment
-   (the shape is in
-   [production.auto.tfvars.example](../infra/azure/production.auto.tfvars.example)):
-   `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`,
-   `ANTHROPIC_SERVICE_ACCOUNT_ID`, `ANTHROPIC_FEDERATION_AUDIENCE`
-   (`api://<APP_ID>`), `ANTHROPIC_FEDERATION_TENANT_ID` (the Entra tenant), and
-   optionally `ANTHROPIC_WORKSPACE_ID`. Set all five required ones or none: a
-   partial set stops every job at startup with a `ConfigError` naming the
-   missing variables. The managed identity's client id
-   is the existing `DIGEST_CLOUD_IDENTITY_CLIENT_ID` that Terraform already
-   injects; do not add it. This is a non-image change, so the release guard
-   refuses it by design: dispatch `azure-deploy` with `operation=plan`, review
-   the plan (only job environment changes), then `operation=apply` with that
-   `plan_run_id`, as in [Validate, release and provision disabled
-   jobs](#validate-release-and-provision-disabled-jobs).
+Do this before the first Codex image runs, and again whenever a job reports
+`codex exec failed (auth)`. Storing a new version while a job is running is
+safe: that job keeps yours.
 
-4. **Remove the OpenRouter key.** Delete `OPENROUTER_API_KEY` from
-   `secret_names` in the same variable (the application no longer reads it).
-   After that apply, the `digest-openrouter-api-key` secret may be deleted from
-   the digest Key Vault; the operator needs the temporary scoped grant described
-   under [Temporary operator access](#temporary-operator-access) and should
-   revoke it afterwards. The migration manifest
-   `infra/azure/secret-migration.json` no longer lists it either.
+### Moving from the Claude CLI
 
-5. **Smoke test.** Before relying on the chain, start one execution of a job
-   with its command overridden to `python -c` plus the program below. It builds
-   the real configuration and makes one tiny call through the same code path a
-   fallback uses, printing nothing but `OK` on success. It takes no lease, reads
-   no state and sends nothing to Telegram or the site, so any job will do. An
-   execution override replaces the container wholesale, so copy the job's own
-   `env`, `image` and resources and change only the command:
-
-   ```python
-   from digest.anthropic_api import run_anthropic
-   from digest.config import Config
-
-   cfg = Config.from_env()
-   assert cfg.anthropic_federation is not None, "federation variables unset"
-   run_anthropic("Reply with one word.", "claude-haiku-5-5", 60, cfg.anthropic_federation)
-   print("OK")
-   ```
-
-   ```sh
-   JOB=digest-relay   # any of the nine; the command override means nothing else runs
-   az containerapp job show -g <APP_RESOURCE_GROUP> -n "$JOB" -o json > job.json
-   jq --rawfile prog smoke.py '.properties.template.containers[0] |
-     {containers: [{name, image, command: ["python", "-c", $prog], env,
-                    resources: {cpu: .resources.cpu, memory: .resources.memory}}]}' \
-     job.json > body.json
-   az rest --method post --body @body.json \
-     --url "https://management.azure.com$(jq -r .id job.json)/start?api-version=2024-03-01"
-   rm -f job.json body.json
-   ```
-
-   Save the program above as `smoke.py` first. `job.json` and `body.json` hold
-   only secret references, never values, but delete them anyway. Read the result
-   with `az containerapp job execution show` and the execution's console log.
-
-   A traceback names a step and an HTTP status or exception type, never a body,
-   token or URL. Every denial at the exchange is the same opaque 401; the real
-   reason is recorded only in the Console's authentication history (Settings,
-   Workload identity), which also shows the claims Anthropic read. The reasons
-   met while setting this up:
-   - `jwt_lifetime_too_long`: the assertion lives longer than the issuer's
-     limit. With this design the app token is 3,900 s; this reason means the
-     managed identity's own 24-hour token reached Anthropic instead.
-   - `match_subject_prefix`: the rule's subject is not the app's service
-     principal object ID (for example, it still names the managed identity).
-
-   An `entra token request failed` error is raised before Anthropic is
-   contacted: check the federated credential's subject and issuer in step 1.
-   Repeat the test after any change to the rule, the issuer or the app.
-
-### Operating it
-
-- **Timeout budget.** Production sets `CLAUDE_TIMEOUT_SECONDS=600` and
-  `FALLBACK_TIMEOUT_SECONDS=600`. The subscription CLI has its own timeout;
-  after it fails, the API fallback chain shares a separate 600-second budget
-  across two models, initially reserving roughly 300 seconds for each. Unused
-  time carries forward. The application default remains 180 seconds when no
-  override is configured. During the 2026-10-10 recovery, both API models
-  exhausted their shares of the 180-second budget. With the 600-second override,
-  the first API model completed summarization in approximately 191 seconds;
-  translation, site publication, Telegram delivery and the completed-slot
-  checkpoint then succeeded. The existing 35-minute cloud runtime watchdog
-  remains the outer limit.
-- **Security boundary.** The identifiers are not secrets. The `claude -p`
-  subprocess environment withholds `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` and
-  every `ANTHROPIC_*` variable (`claude_subprocess_env`): the first two would let
-  content-facing code mint tokens for the runner identity (Blob state, API
-  credit), and an `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` reaching the CLI
-  would take precedence over `CLAUDE_CODE_OAUTH_TOKEN` and silently move every
-  digest from the flat subscription to metered API billing. Never set either of
-  those variables in `app_env` or the job.
-- **Cost.** A fallback call bills the chosen model's API price for one digest's
-  tokens, with `output_config.effort` fixed at `high` and `max_tokens` 32000. The
-  earlier OpenRouter estimate does not carry over and no replacement figure is
-  claimed here: measure it from the `claude api usage: model=... input_tokens=...
-  output_tokens=...` line logged by the first real fallback, then size the
-  workspace's monthly limit from it. A reply ending in `max_tokens` or `refusal`
-  counts as a failed leg and the chain moves on.
-- **Provenance.** A digest served by a fallback records the Claude API model and
-  `fallback: true`, shown on the site as the `↻` marker.
-- **Rollback.** Remove the five variables through the same plan/apply to return
-  to Claude CLI only; nothing else depends on them. Disabling the federation rule
-  in the Console stops exchanges immediately.
-- **Retired code.** `digest/openrouter.py` and `tests/test_openrouter.py` remain,
-  unwired, and are deleted in a follow-up once the first real fallback has proven
-  this leg.
+1. Seed the login as above.
+2. Merge the change. The release builds and Renovate's image bump merges on its
+   own. Its plan fails validation while the variables still have the old shape,
+   so nothing deploys and the old image keeps running.
+3. Update `AZURE_TERRAFORM_VARS_JSON` (or the local tfvars) to match
+   [production.auto.tfvars.example](../infra/azure/production.auto.tfvars.example):
+   `ANTHROPIC_MODEL`, `CLAUDE_TIMEOUT_SECONDS` and `CLAUDE_EFFORT` become
+   `CODEX_MODEL`, `CODEX_TIMEOUT_SECONDS` and `CODEX_EFFORT`; every model value
+   becomes a `gpt-...` id; `FALLBACK_*`, `ANTHROPIC_FEDERATION_*`,
+   `ANTHROPIC_WORKSPACE_ID`, `CLAUDE_CONFIG_DIR` and `DISABLE_AUTOUPDATER` go;
+   `CLAUDE_CODE_OAUTH_TOKEN` leaves `secret_names`.
+4. Run the manual plan/apply once. The plan carries the new image, the login
+   settings and a role assignment, so it is not image-only and the release
+   guard would refuse it. Image and settings change together.
+5. Watch one `daytime` and one `daily` execution: a delivered digest, a
+   `codex usage` line, and `codex_login event=stored` or no login line at all.
+   To roll back, revert the merge (Terraform now rejects the old settings),
+   restore the previous variables and image pin, and apply by hand. The Claude
+   token stays in the vault until the next step, so that works.
+6. Once Codex has run cleanly for a week, remove what Claude needed: the vault
+   secret `digest-claude-oauth-token`, the Claude subscription token itself,
+   the Anthropic federation rule and service account, and the Entra app
+   `claude-api-federation`. These are deletions and a token revocation; do them
+   by hand and deliberately.
 
 ## State handoff and activation
 
@@ -888,9 +789,9 @@ collectors, publication and cloud-only export/restore into a separate namespace.
 Record cloud execution IDs, image/configuration pins and status-only evidence
 for **every enabled collector and publication lane**: Telegram/relay, X, RSS,
 Hacker News, Polymarket, Patreon and positions as configured. Verify
-subscription Claude calls, HU translation, daily web verification, configured
-Claude API fallback authentication (the federation smoke test, and a real
-fallback if one has occurred), Telegram notifications, site ingest and
+subscription Codex calls, HU translation, daily web verification, the Codex
+login round trip (restore, and a stored refresh once one has occurred),
+Telegram notifications, site ingest and
 email only if enabled. A TCP connection or one successful digest is insufficient:
 validate authenticated requests and actual parsing/publication, including paid
 Patreon access. An empty healthy feed can pass with authenticated/status evidence;
@@ -1108,8 +1009,9 @@ lease. Cursor jobs (`daytime`, `overnight`, `evening`, `positions`, `patreon`,
 `relay`) skip with a structured log and successful exit when startup is more
 than ten minutes late or contention exhausts the wait; the next cursor run can
 collect missed input. Investigate repeated skips by hand: no alert detects
-missing successful work (the freshness rule was removed in November 2026). Daily, weekly and backup remain hard
-failures for these conditions and require an explicit catch-up slot.
+missing successful work (the freshness rule was removed in November 2026).
+Daily, weekly and backup remain hard failures for these conditions and require
+an explicit catch-up slot.
 
 Lease acquisition, idempotent Blob reads and immutable bundle, index and chunk
 uploads allow three total attempts with 0.5/1-second backoff. Bundle and index
@@ -1315,7 +1217,7 @@ copying digest credentials moves their Azure storage within the EU. This does
 not establish GDPR compliance or change external providers' processing terms.
 Azure managed identity, Container Apps definitions and Blob SDK/leases create
 Azure coupling; SQLite and release containers remain
-portable. Telegram, X, Claude and the existing Cloudflare site retain their
+portable. Telegram, X, OpenAI and the existing Cloudflare site retain their
 external processing/residency characteristics. Avoid publishing message bodies,
 session/cookie contents, credential-bearing URLs or model inputs in logs.
 

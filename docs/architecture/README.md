@@ -48,13 +48,13 @@ the whole system.
 
 | Key | Audience | Question | Selection | Omits (and where that lives) | Update trigger | Visual check |
 |---|---|---|---|---|---|---|
-| Landscape | Everyone | Which systems does the digest sit between? | Everything except delivery tooling: 13 elements, 14 arrows (counted by addition, not from a render), including Egress Proxies between the runner and Polymarket and ChatGPT, which reads the site | Delivery tooling, which is the `Delivery` view's question | A source, channel or egress proxy is added or removed | Verified at reading size 2026-11-22 after ChatGPT was added (ADR 13); same minor flaw as 2026-10-23: the fan-out lines to Telegram and X pass behind the X arrow label |
-| Context | Everyone | Who reads the digest, what writes it, and where does it come out? | Owner, the system, Claude, Telegram, SMTP, ChatGPT (6 elements, against the 7 budget) | The five non-Telegram sources — they are `Sources`; including all six blew the overview budget. Entra, which only serves the fallback call and belongs to `Security` | Delivery channels, a reader or the model provider change | Verified at reading size 2026-11-22 after ChatGPT was added (ADR 13) |
+| Landscape | Everyone | Which systems does the digest sit between? | Everything except delivery tooling: 12 elements, 13 arrows (counted by addition, not from a render), including Egress Proxies between the runner and Polymarket and ChatGPT, which reads the site | Delivery tooling, which is the `Delivery` view's question | A source, channel or egress proxy is added or removed | Changed 2026-12-03 (ADR 16: Claude became Codex, Entra removed) and not looked at since. Last verified at reading size 2026-11-22 after ChatGPT was added (ADR 13); same minor flaw as 2026-10-23: the fan-out lines to Telegram and X pass behind the X arrow label |
+| Context | Everyone | Who reads the digest, what writes it, and where does it come out? | Owner, the system, Codex, Telegram, SMTP, ChatGPT (6 elements, against the 7 budget) | The five non-Telegram sources — they are `Sources`; including all six blew the overview budget | Delivery channels, a reader or the model provider change | Changed 2026-12-03 (ADR 16: the summarizer box is now Codex) and not looked at since. Last verified at reading size 2026-11-22 after ChatGPT was added (ADR 13) |
 | Sources | Engineers | Which accounts and feeds does a run collect from? | The system, all six collection sources and Egress Proxies, which stands between the runner and Polymarket (8 elements, 7 arrows, against the 10/12 technical budget) | Delivery and state, which `Context` and `Containers` cover | A collector or egress proxy is added or retired | Verified at reading size 2026-10-23 after Reddit's removal (ADR 12) |
-| Containers | Engineers, architects | What are the building blocks, and which side of the trust boundary is each on? | All four containers, both trust-boundary groups, Telegram and ChatGPT | Non-Telegram sources, Egress Proxies (a collection-path element, like the sources it fronts) and SMTP (disabled in production); the model provider and Entra, which `Context`, `Security` and `DigestRun` cover; delivery tooling | A container or interface changes | Verified at reading size 2026-11-22 after ChatGPT was added (ADR 13) |
-| Security | Owner, reviewer | What is reachable from the internet, where do secrets and identity come from, and what stays private? | The four containers plus Key Vault, Entra, the deploy path and ChatGPT (9 elements, against the 10 technical budget) | Collection sources; their credentials are covered in [trust boundaries](security/trust-boundaries.md) | Exposure, secret flow, identity or network policy changes | Verified at reading size 2026-11-22 after ChatGPT was added (ADR 13) |
-| DigestRun | Engineers | What happens during one scheduled digest run? | Runner, state, Telegram, the summarizer, the site | Fallback path (the Claude API call and its Entra token) and the non-digest lanes; see [ADR 9](decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md) | Run ordering, failure handling or delivery changes | Reviewed 2026-10-09: known defect, see below |
-| Delivery | Operators | How does a code change reach the running jobs? | Owner, Actions, registry, Renovate, Key Vault, the runner | Everything that happens during a run — none of this does | The release or deploy procedure changes | Verified 2026-10-09 |
+| Containers | Engineers, architects | What are the building blocks, and which side of the trust boundary is each on? | All four containers, both trust-boundary groups, Telegram and ChatGPT | Non-Telegram sources, Egress Proxies (a collection-path element, like the sources it fronts) and SMTP (disabled in production); the model provider, which `Context` and `DigestRun` cover; delivery tooling | A container or interface changes | Verified at reading size 2026-11-22 after ChatGPT was added (ADR 13) |
+| Security | Owner, reviewer | What is reachable from the internet, where do secrets and identity come from, and what stays private? | The four containers plus Key Vault, the deploy path and ChatGPT (8 elements, against the 10 technical budget). The runner has two arrows to Key Vault: its secrets, and the Codex login (ADR 16) | Collection sources; their credentials are covered in [trust boundaries](security/trust-boundaries.md) | Exposure, secret flow, identity or network policy changes | Changed 2026-12-03 (ADR 16: Entra removed, second Key Vault arrow) and not looked at since. Last verified at reading size 2026-11-22 after ChatGPT was added (ADR 13) |
+| DigestRun | Engineers | What happens during one scheduled digest run? | Runner, state, Telegram, the summarizer, the site | The login restore and store around the model call, and the non-digest lanes; see [ADR 16](decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md). There is no fallback path any more | Run ordering, failure handling or delivery changes | Changed 2026-12-03 (ADR 16: the summarizer box is now Codex) and not looked at since. Reviewed 2026-10-09: known defect, see below |
+| Delivery | Operators | How does a code change reach the running jobs? | Owner, Actions, registry, Renovate, Key Vault, the runner | Everything that happens during a run — none of this does | The release or deploy procedure changes | Changed 2026-12-03 (ADR 16: the runner gained a second arrow to Key Vault) and not looked at since. Last verified 2026-10-09 |
 | ProductionDeployment | Operators, reviewer | Where does the digest run, and what fails together? | The Azure region, its jobs environment, both storage accounts, and the Cloudflare edge | Key Vault, Log Analytics and alerting; see [deployment architecture](deployment/deployment-architecture.md) | Hosting, placement or failure domains change | Verified 2026-10-09, minor flaw, see below |
 
 **Visual verification status:** verification is version-specific, so it names
@@ -120,25 +120,34 @@ were exported on 2026-12-03 and looked at as downscaled PNGs: every changed
 label and description fits its box and overlaps nothing. That is not a check at
 reading size, so no register row is upgraded.
 
+On 2026-12-03 (ADR 16) the external system Claude became Codex, the Claude API
+retry and Microsoft Entra ID left the model, and the runner gained a second
+arrow to Key Vault for the Codex login. `Landscape`, `Context`, `Security`,
+`DigestRun` and `Delivery` draw those changes and none has been rendered or
+looked at since, so their rows say so and record the last real check.
+`Containers` and `ProductionDeployment` do not draw them and are unchanged.
+Not rendered, so no row is upgraded.
+
 ## Decisions
 
 | ADR | Decision | Status |
 |---|---|---|
 | 1 | [Pin the unofficial X client to an exact version and audit every bump](decisions/0001-pin-unofficial-x-client.md) | Accepted |
-| 2 | [Summarize through a fallback chain rather than a single model](decisions/0002-summarizer-fallback-chain.md) | Accepted; OpenRouter provider superseded by ADR 9 |
+| 2 | [Summarize through a fallback chain rather than a single model](decisions/0002-summarizer-fallback-chain.md) | Accepted; OpenRouter provider superseded by ADR 9; the chain itself superseded by ADR 16 (provenance stays) |
 | 3 | [Keep SQLite as the system of record and D1 as a disposable copy](decisions/0003-sqlite-is-the-source-of-truth.md) | Accepted |
 | 4 | [Deliver through independent channels, and keep email implemented](decisions/0004-multi-channel-delivery.md) | Accepted |
 | 5 | [Forward relay-lane posts verbatim, with no summarization](decisions/0005-relay-forwards-verbatim.md) | Accepted |
 | 6 | [Release by git tag, deploy by pin bump from a separate repository](decisions/0006-release-by-tag-and-pin.md) | Accepted; deployment ownership superseded by ADR 7 |
 | 7 | [Run digest as app-owned Azure jobs with leased SQLite snapshots](decisions/0007-run-digest-as-azure-jobs.md) | Accepted; state/vault ownership amended by ADR 8; in production since 2026-10-08 |
 | 8 | [Isolate digest Azure state and secrets](decisions/0008-isolate-digest-azure-state-and-secrets.md) | Accepted for state/vault; deployed with ADR 7 |
-| 9 | [Fall back to the Claude API over workload identity federation](decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md) | Accepted; implemented and configured; proven by one smoke test, no real fallback yet |
+| 9 | [Fall back to the Claude API over workload identity federation](decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md) | Superseded by ADR 16 (2026-12-03); it was implemented and proven by one smoke test, no real fallback served a digest |
 | 10 | [Route blocked collectors through egress proxies on Cloudflare Workers](decisions/0010-route-blocked-collectors-through-egress-proxies.md) | Accepted for Polymarket; Reddit part superseded by ADR 11, then ADR 12 (Worker path failed 2026-10-22) |
 | 11 | [Move Reddit to a homelab proxy behind Cloudflare Access](decisions/0011-move-reddit-to-a-homelab-proxy.md) | Superseded by ADR 12 (accepted 2026-10-22; built, then its premise was disproved on 2026-10-23) |
 | 12 | [Retire Reddit collection](decisions/0012-retire-reddit-collection.md) | Accepted 2026-10-23; code removal and operator teardown follow |
 | 13 | [Serve the digest to ChatGPT through an MCP connector](decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md) | Accepted 2026-11-22; connector live, scheduled-task use unverified; amended by ADR 15 |
 | 14 | [Checkpoint changed chunks instead of full bundles](decisions/0014-checkpoint-changed-chunks-instead-of-full-bundles.md) | Accepted 2026-11-26; released with the default (`bundle`), switching to `objects` is a separate infra change |
 | 15 | [Serve the positions and patreon lanes through the MCP connector](decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md) | Accepted 2026-12-02; live, positions lane observed, patreon lane and ChatGPT read not yet observed |
+| 16 | [Summarize with Codex on the ChatGPT subscription login](decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md) | Accepted 2026-12-03; implemented, not deployed yet, no digest summarized by Codex |
 
 New ADRs use [the template](templates/adr.md) and keep the `NNNN-short-title.md`
 numbering without gaps.

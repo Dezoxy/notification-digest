@@ -5,8 +5,9 @@ The one architectural move that was a target, running the digest as scheduled
 Azure Container Apps jobs instead of on the homelab VM, is done: it took effect
 on 2026-10-08 ([ADR 0007](../decisions/0007-run-digest-as-azure-jobs.md)) and is
 described in [current-state.md](current-state.md), not here. The same goes for
-the summarizer's fallback moving from OpenRouter to the Claude API
-([ADR 0009](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md)).
+the summarizer's model calls moving to the Codex CLI on the ChatGPT
+subscription with no fallback provider ([ADR 0016](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md), which
+supersedes [ADR 0009](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md)).
 PLAN.md's redesign roadmap (§11) is, as of its own latest status lines, almost
 entirely executed: §11.1 through §11.7 are shipped, and the one entry that
 didn't ship (§11.5, community engagement signals) was rejected outright rather
@@ -39,8 +40,12 @@ records leave open. None adds architecture, and none has a date.
 | Item | Status | Reference |
 |---|---|---|
 | Restore from the separate backup storage account, rehearsed into a fresh namespace | Not done. The runbook makes it a pilot acceptance criterion; until then recovery objectives are targets, not measurements | [backup-strategy.md](../reliability/backup-strategy.md), [migration runbook](../../azure-migration.md#independent-daily-backup-account) |
-| A real Claude API fallback serves a digest | Not yet observed. The released image passed the runbook's smoke test on 2026-10-09; a fallback only runs when `claude -p` fails | [ADR 0009](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md) |
-| Remove the unwired `digest/openrouter.py` | Waits for the first real fallback to have worked | [ADR 0009](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md) |
+| ~~A real Claude API fallback serves a digest~~ | Overtaken by [ADR 0016](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md): the fallback is removed, so there is nothing left to observe | [ADR 0009](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md) |
+| Apply the Codex change and summarize a scheduled digest with Codex on the Azure jobs | Not done. The change is not image-only, so the release guard refuses the automatic deploy and it is applied once by hand | [runbook](../../azure-migration.md#codex-login), [RISK-017](../risks/architecture-risks.md) |
+| Prove the Key Vault login round trip against the real vault | Not done. Tested with a fake vault only | [RISK-017](../risks/architecture-risks.md) |
+| Observe a real refusal and a real usage limit from the CLI | Not yet observed. The patterns that classify them are guesses | [RISK-018](../risks/architecture-risks.md) |
+| Compare Codex output quality with the Claude digests | Not done; `scripts/replay_digest_prompts.py` exists for it | [ADR 0016](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md) |
+| Remove the unwired `digest/openrouter.py` | No longer waits on a fallback; still in the tree, unwired | [ADR 0016](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md) |
 | Remove the digest role from the homelab repository | An open pull request there, not merged at the time of writing | [current-state.md](current-state.md) |
 
 ### Not started, no blocker beyond scheduling
@@ -66,7 +71,7 @@ is that they remain accepted and unscheduled unless the owner revisits them:
 | Returning execution to the homelab VM | Outside the approved migration; recovery stays within Azure ([ADR 0007](../decisions/0007-run-digest-as-azure-jobs.md)) |
 | A staging environment | [environments.md](../deployment/environments.md) — there is production and a local throwaway run, with no review gate planned between them |
 | Reviving community engagement signals (§11.5) as designed | Rejected on evidence, not deferred — see PLAN.md §9, decision 6. A revival needs new evidence that Telegram engagement actually happens, not an implementation retry |
-| A hard spend cap on summarization or on Azure | Recorded as an accepted, unmeasured exposure ([RISK-004](../risks/architecture-risks.md), [QA-07](../requirements/quality-attributes.md)); a monthly budget notification warns the owner but caps nothing. Not planned work |
+| A hard spend cap on Azure, or a metered fallback for summarization | Azure spend is an accepted, unmeasured exposure ([RISK-013](../risks/architecture-risks.md)); a monthly budget notification warns the owner but caps nothing. Summarization has no metered path, by decision ([ADR 0016](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md), [RISK-016](../risks/architecture-risks.md)). Not planned work |
 
 A target-state document with no "not doing" section invites scope creep from
 every direction — there isn't one missing here because PLAN.md itself already

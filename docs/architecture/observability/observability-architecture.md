@@ -64,17 +64,20 @@ the job schedules.
 | Monthly budget | Actual spend on the application resource group reaches 80% and 100% of the monthly amount | Early notice of unexpected cost. It does **not** cap spending, and it covers the application resource group only, not the backup or Terraform-backend groups |
 
 The failure rule declares dimensions for the logical job and failure stage.
-Application logs identify known collection, synthesis and delivery failures, with generic categories for unclassified or
-older logs. Platform failures use the resource name to identify the job. These
+Application logs identify known collection, synthesis and delivery failures,
+with generic categories for unclassified or older logs. Platform failures use
+the resource name to identify the job. These
 dimensions were deployed and read back from Azure on 2026-10-10, and the query
 was tested against real and synthetic logs. A notification received by the owner
 with the new dimensions still needs confirmation. Query validation remains skipped
 in Terraform because the log tables do not exist before the first execution.
 
 A `freshness` rule (no success inside a job's expected window) ran from 2026-10-09
-and was removed in November 2026 to save its monthly fee: in its last 30 days it fired four times for this service, each about two hours after a `failures`
-alert. On 2026-10-10, `failures` fired after the daytime job failed synthesis. The alert later automatically
-resolved as its rolling condition cleared; that does not prove digest recovery.
+and was removed in November 2026 to save its monthly fee: in its last 30 days
+it fired four times for this service, each about two hours after a `failures`
+alert. On 2026-10-10, `failures` fired after the daytime job failed synthesis.
+The alert later automatically resolved as its rolling condition cleared; that
+does not prove digest recovery.
 
 ### How a failure actually becomes visible
 
@@ -115,13 +118,20 @@ failure notification to the owner.
 - **Per-collector failures are not surfaced anywhere except the log lines and
   the delivered digest's own banner.** There is no running count of "how often
   has collector X failed this month."
-- **No business-level metrics** (item volume trends, model cost per run,
-  fallback-chain trigger rate) are tracked or exported anywhere, despite
+- **No business-level metrics** (item volume trends, token
+  usage per run) are tracked or exported anywhere, despite
   [QA-07](../requirements/quality-attributes.md) naming cost as a quality
-  attribute and [RISK-004](../risks/architecture-risks.md) tracking the fallback
-  chain's cost exposure. The monthly budget notifies the owner of Azure spend,
-  not of Claude API spend, so that exposure is still invisible until the owner
-  notices a bill.
+  attribute and [RISK-004](../risks/architecture-risks.md) tracking the
+  summarization exposure. No metered summarization spend exists: the model
+  calls run on a flat-fee subscription ([ADR 16](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)). The
+  signals are log lines: `codex usage: model=... input_tokens=...
+  output_tokens=...` after each call (the subscription reports no cost),
+  `codex_login event=stored` when a refreshed login was saved, and, when the
+  login cannot be restored or stored, a failure line with
+  `failure_stage=codex_login` (`CodexLoginUnavailable` or
+  `CodexLoginNotStored`). A failed model call is the `summarization` failure
+  and the failure alert. Nothing warns before the subscription's usage limit is
+  reached; the first sign is that failure.
 
 ### Where this fits
 

@@ -24,10 +24,10 @@ hackerNews = softwareSystem "Hacker News" "Publishes the front page through the 
 newsFeeds = softwareSystem "News Feeds" "Third-party RSS and Atom feeds followed for general news." "External"
 
 // ── Summarization ────────────────────────────────────────────────────────────
-// One box for one real system. The runner reaches Claude two ways: the headless
-// CLI on the owner's subscription, and the API when that call fails (ADR 9).
-anthropic = softwareSystem "Claude" "Summarizes a window of collected items. Reached through the headless CLI, and through the API when that call fails." "External"
-entra = softwareSystem "Microsoft Entra ID" "Issues the short-lived token the runner presents to the Claude API. The runner's managed identity is the only credential." "External"
+// One box, one call: the runner summarizes through the headless Codex CLI on the
+// owner's ChatGPT subscription, with no fallback provider (ADR 16). It is not
+// the ChatGPT box below, which is the reader's client of the MCP connector.
+codex = softwareSystem "Codex" "Summarizes a window of collected items through the headless Codex CLI on the owner's ChatGPT subscription." "External"
 
 // ── Delivery channels ────────────────────────────────────────────────────────
 smtpRelay = softwareSystem "SMTP Relay" "Accepts the digest as e-mail. Implemented and still the application default, but disabled in production." "External"

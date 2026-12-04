@@ -13,10 +13,18 @@ state was handed to Azure and the Azure schedules were enabled. The VM no longer
 runs the digest and there is no plan to return execution to it; its old state
 directory and backups were left in place, frozen, and removing the digest role
 from the homelab repository is an open pull request there. The summarizer's
-fallback moved the same way: OpenRouter is gone, and a failed `claude -p` call
-is retried against the Claude API with no stored key, through a federated
-managed identity ([ADR
+fallback moved the same way: OpenRouter is gone, and from 2026-10-08 a failed
+`claude -p` call was retried against the Claude API with no stored key ([ADR
 0009](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md)).
+
+The model calls changed again on 2026-12-03 ([ADR
+16](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)). Every call is now
+`codex exec` on the owner's ChatGPT subscription, with the login kept in Key
+Vault and written back by the jobs under the state lease, and there is no
+fallback provider. This is the design in the code and these documents. It is
+not yet deployed or observed: it is applied once by hand, because the release
+guard refuses a change that is not image-only, and no scheduled digest has been
+summarized by Codex on the Azure jobs.
 
 The state is the same SQLite file, now stored as immutable generations in private
 Blob Storage and restored, used and checkpointed by every run under a Blob
@@ -109,9 +117,10 @@ once the owner observed the community doesn't react or reply on Telegram at all
   absolute guarantee ([QA-01](../requirements/quality-attributes.md)), enforced
   by the cursor contract and covered by tests.
 - One collector failing does not suppress the others or the digest itself ([P-05](../principles/architecture-principles.md)).
-- Every digest records which model actually produced it, so a fallback is
-  visible rather than silent ([ADR
-  2](../decisions/0002-summarizer-fallback-chain.md)).
+- Every digest records which model actually produced it ([ADR
+  2](../decisions/0002-summarizer-fallback-chain.md)). The provenance still has a
+  `fallback` field, which is always false for new digests; old digests keep
+  their Claude and OpenRouter provenance.
 
 ### What doesn't (yet)
 
@@ -119,12 +128,12 @@ once the owner observed the community doesn't react or reply on Telegram at all
 |---|---|
 | End-to-end run latency has never been measured | [TD-003](../risks/technical-debt.md) |
 | A restore from the backup storage account has never been exercised | [backup-strategy.md](../reliability/backup-strategy.md) |
-| The Claude API fallback has not yet served a real digest; the chain was proven by a one-off smoke test in the job environment on 2026-10-09 | [ADR 9](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md), [availability.md](../reliability/availability.md) |
+| No scheduled digest has been summarized by Codex on the Azure jobs; the Key Vault login round trip was tested with a fake vault only; the CLI's wording for a refusal and a usage limit has not been observed; output quality has not been compared with the Claude digests | [ADR 16](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md), [RISK-017](../risks/architecture-risks.md), [RISK-018](../risks/architecture-risks.md) |
 | Real lease contention between two overlapping executions has not been tested; the lease is the only overlap guard | [deployment-architecture.md](../deployment/deployment-architecture.md) |
 | The D1 rebuild-from-state path has never been exercised end to end | [TD-002](../risks/technical-debt.md) |
 | `arc_context` has no prune | [TD-001](../risks/technical-debt.md) |
 | Hungarian readers never see the "What changed" delta block | [TD-004](../risks/technical-debt.md) |
-| Summarization spend has no hard cap, and Azure spend is bounded only by a budget notification, not a cap | [RISK-004](../risks/architecture-risks.md), [observability-architecture.md](../observability/observability-architecture.md) |
+| Azure spend is bounded only by a budget notification, not a cap; summarization has no metered path, and its exposure is the subscription's usage limit | [RISK-004](../risks/architecture-risks.md), [observability-architecture.md](../observability/observability-architecture.md) |
 
 ### Numbers
 

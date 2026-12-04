@@ -111,9 +111,15 @@ variable "secret_names" {
   }
   validation {
     condition = alltrue([
-      for name in ["GHCR_PULL_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "TG_API_ID", "TG_API_HASH", "TG_SESSION"] : contains(keys(var.secret_names), name)
+      for name in ["GHCR_PULL_TOKEN", "TG_API_ID", "TG_API_HASH", "TG_SESSION"] : contains(keys(var.secret_names), name)
     ])
-    error_message = "Registry, subscription OAuth and Telegram session secret names are required."
+    error_message = "Registry and Telegram session secret names are required."
+  }
+  validation {
+    condition = alltrue([
+      for name in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] : !contains(keys(var.secret_names), name)
+    ])
+    error_message = "Model calls run on the Codex subscription login (codex_auth_secret_name). An API key or access token would move them to metered billing, and the Claude token is no longer used."
   }
   validation {
     condition     = !contains(keys(var.secret_names), "X_COOKIES") && !contains(keys(var.secret_names), "X_COOKIES_PATH")
@@ -131,6 +137,27 @@ variable "app_env" {
       !startswith(name, "DIGEST_CLOUD_") && !contains(["STATE_DB_PATH", "ARCHIVE_DIR", "X_COOKIES_PATH"], name)
     ])
     error_message = "Do not put credentials or cloud-managed paths in app_env; use secret_names for credentials."
+  }
+  validation {
+    condition = alltrue([
+      for name in keys(var.app_env) :
+      !startswith(name, "ANTHROPIC_") && !startswith(name, "CLAUDE_") && !startswith(name, "FALLBACK_") && name != "CODEX_HOME"
+    ])
+    error_message = "ANTHROPIC_*, CLAUDE_* and FALLBACK_* settings were replaced by CODEX_MODEL, CODEX_TIMEOUT_SECONDS and CODEX_EFFORT and would be ignored silently. CODEX_HOME is set by this stack."
+  }
+}
+
+variable "codex_auth_secret_name" {
+  description = "Secret in the digest vault that holds the Codex login (auth.json). The jobs read and rewrite it at run time (digest/codex_auth.py); it is never an environment variable and its value never enters Terraform. Seed it before enabling jobs: docs/azure-migration.md, Codex login."
+  type        = string
+  default     = "digest-codex-auth"
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9-]{1,127}$", var.codex_auth_secret_name))
+    error_message = "Use an Azure Key Vault secret name containing only letters, digits and hyphens."
+  }
+  validation {
+    condition     = !contains(values(var.secret_names), var.codex_auth_secret_name)
+    error_message = "The Codex login must not be mapped into a job environment variable through secret_names."
   }
 }
 

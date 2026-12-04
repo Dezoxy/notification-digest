@@ -100,14 +100,17 @@ domain (RISK-008, which superseded RISK-001, the single Proxmox node);
 personal-account credential compromise, for which no service-credential model
 exists (RISK-002); X account suspension or any
 source losing free access, with no budget line to replace one (RISK-003,
-RISK-006); and unbounded summarization spend (RISK-004) — QA-07 states plainly
-that no hard cap is enforced in code, so a fallback-chain storm can only add
-cost, never be stopped by the system itself. Cloud spend is the same shape: a
+RISK-006); the summarization cost exposure (RISK-004) — no metered path exists any
+more (every call runs on the flat-fee ChatGPT subscription, ADR 16), so the
+exposure is the subscription's usage limit, not spend, and QA-07 still states
+that no cap is enforced in code; and the lack of a fallback provider
+(RISK-016). Cloud spend is the same shape: a
 monthly budget alert on the resource group notifies the owner and stops
 nothing (RISK-013). Hosting on Azure also adds three things that are designed
-but not yet proven in practice: a restore from the backup account (RISK-010), a
-Claude API fallback that has served a real digest (a one-off smoke test passed,
-nothing more; RISK-011), and two overlapping executions contending for the one
+but not yet proven in practice: a restore from the backup account (RISK-010),
+the Codex login round trip against the real vault and a real refusal or usage
+limit from the CLI (RISK-017, RISK-018; nothing has been summarized by Codex
+on the Azure jobs yet), and two overlapping executions contending for the one
 state lease that keeps them apart (RISK-009). Not marked accepted: RISK-005 (a
-model refusal) and RISK-007, above. See **Architecture Risks** and **Quality
-Attributes**, later in this document.
+model refusal, which now fails the window) and RISK-007, above. See
+**Architecture Risks** and **Quality Attributes**, later in this document.

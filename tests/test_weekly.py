@@ -131,7 +131,7 @@ def test_summarize_weekly_success_returns_repaired_markdown(monkeypatch):
         captured.update(prompt=prompt, model=model, timeout_seconds=timeout_seconds, effort=effort)
         return _VALID_OUTPUT
 
-    monkeypatch.setattr(weekly_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(weekly_mod, "run_codex", fake_run_claude)
 
     rows = [_row(digest_id=1, item_count=50), _row(digest_id=2, item_count=50)]
     result, model_run = summarize_weekly(
@@ -149,12 +149,12 @@ def test_summarize_weekly_success_returns_repaired_markdown(monkeypatch):
     # at the SAME effort tier as window/daily summarization, never a fixed
     # cheaper one (unlike translate.py's translation step).
     assert captured["effort"] == "high"
-    # The primary (run_claude) served -- model_run reports its identity.
+    # The primary (run_codex) served -- model_run reports its identity.
     assert model_run == ModelRun(model="claude-opus-5", effort="high", fallback=False)
 
 
 def test_summarize_weekly_raises_on_refusal_output(monkeypatch):
-    monkeypatch.setattr(weekly_mod, "run_claude", lambda *a, **k: "I can't help with that.")
+    monkeypatch.setattr(weekly_mod, "run_codex", lambda *a, **k: "I can't help with that.")
 
     try:
         summarize_weekly([_row()], allowed_urls=set(), model="m", timeout_seconds=60, effort="high")
@@ -167,7 +167,7 @@ def test_summarize_weekly_propagates_run_claude_failure(monkeypatch):
     def boom(*args, **kwargs):
         raise SummarizeError("claude -p exited 1")
 
-    monkeypatch.setattr(weekly_mod, "run_claude", boom)
+    monkeypatch.setattr(weekly_mod, "run_codex", boom)
 
     try:
         summarize_weekly([_row()], allowed_urls=set(), model="m", timeout_seconds=60, effort="high")
@@ -179,7 +179,7 @@ def test_summarize_weekly_propagates_run_claude_failure(monkeypatch):
 def test_summarize_weekly_applies_link_allowlist_repair(monkeypatch):
     monkeypatch.setattr(
         weekly_mod,
-        "run_claude",
+        "run_codex",
         lambda *a, **k: (
             "## Thread\n\n"
             "Known source[¹](https://known.example/a) and "
@@ -202,7 +202,7 @@ def test_summarize_weekly_applies_link_allowlist_repair(monkeypatch):
 def test_summarize_weekly_reverses_backtick_escape_in_output(monkeypatch):
     monkeypatch.setattr(
         weekly_mod,
-        "run_claude",
+        "run_codex",
         lambda *a, **k: "## Section\n\nSome \\u0060code\\u0060 snippet.\n",
     )
 
@@ -215,7 +215,7 @@ def test_summarize_weekly_reverses_backtick_escape_in_output(monkeypatch):
 
 
 def test_summarize_weekly_passes_allowed_urls_through_unmodified(monkeypatch):
-    monkeypatch.setattr(weekly_mod, "run_claude", lambda *a, **k: _VALID_OUTPUT)
+    monkeypatch.setattr(weekly_mod, "run_codex", lambda *a, **k: _VALID_OUTPUT)
 
     captured = {}
     real_enforce = weekly_mod.enforce_link_allowlist
@@ -241,7 +241,7 @@ def test_summarize_weekly_end_to_end_tldr_is_citation_free_and_body_renumbers_fr
         "## Thread\n\nMore detail[³](https://known.example/a) and further "
         "detail[⁴](https://known.example/b).\n"
     )
-    monkeypatch.setattr(weekly_mod, "run_claude", lambda *a, **k: model_output)
+    monkeypatch.setattr(weekly_mod, "run_codex", lambda *a, **k: model_output)
 
     result, _model_run = summarize_weekly(
         [_row()],

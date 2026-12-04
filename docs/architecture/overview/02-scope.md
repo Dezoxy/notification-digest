@@ -4,8 +4,9 @@
 
 - Collecting new items from the owner's own accounts and from public feeds.
 - Keeping enough state to guarantee that a re-run duplicates nothing.
-- Summarizing a window of items into a digest, including the fallback path when
-  the primary model is unavailable or refuses.
+- Summarizing a window of items into a digest with the Codex CLI, and handling
+  a failed model call: there is no fallback provider, so the step fails and the
+  items wait for the next run ([ADR 16](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)).
 - Delivering that digest to the channels the owner actually reads, and serving
   the public archive that one of those channels is.
 - The Cloudflare Worker in `workers/news-site/`, because it is a delivery
@@ -21,7 +22,7 @@
 | The Azure subscription, tenant and identity provider the jobs run under | Microsoft Azure and Microsoft Entra ID; the resources inside them are in scope |
 | The retired homelab VM, the Proxmox node and the home network | The separate `homelab` repository. The VM ran production until 2026-10-08 and no longer runs the digest |
 | Anything that happens inside a source platform | Telegram, X, Patreon, Polymarket, Hacker News and the feed publishers |
-| Model behaviour and pricing | The model provider (Anthropic) |
+| Model behaviour and pricing | The model provider (OpenAI): the owner's ChatGPT subscription is a flat fee, and its usage limit is the provider's |
 | The Cloudflare Worker that relays Polymarket requests (`polymarket-proxy`) | The owner's `toom-edge` repository, deployed outside this repository's Terraform; the digest's dependence on it is in scope ([ADR 10](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0010-route-blocked-collectors-through-egress-proxies.md)). The Reddit proxies in `toom-edge` and `toom-macmini-homelab` are removed ([ADR 12](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0012-retire-reddit-collection.md)) |
 | The content itself | Third parties wrote it; this system summarizes and links to it ([C-04](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/requirements/constraints.md)) |
 

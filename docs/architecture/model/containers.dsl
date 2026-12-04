@@ -31,10 +31,8 @@ notificationDigest.runner -> newsFeeds "Fetches feed entries from" "HTTPS, RSS/A
 // ── State ────────────────────────────────────────────────────────────────────
 notificationDigest.runner -> notificationDigest.state "Restores, reads cursors from and checkpoints items, digests and delivery state to" "SQLite state, Blob lease" "Layer Run"
 
-// ── Summarization, with the fallback chain ──────────────────────────────────
-notificationDigest.runner -> anthropic "Summarizes the window with" "Claude CLI, headless subprocess" "Layer Run"
-notificationDigest.runner -> anthropic "Retries a failed summarization through" "HTTPS/JSON, Claude API, federated token" "Layer Run"
-notificationDigest.runner -> entra "Trades its managed identity for a short-lived app token at" "HTTPS, OAuth 2.0 client assertion" "Layer Run"
+// ── Summarization ───────────────────────────────────────────────────────────
+notificationDigest.runner -> codex "Summarizes the window with" "Codex CLI, headless subprocess" "Layer Run"
 
 // ── Delivery ─────────────────────────────────────────────────────────────────
 notificationDigest.runner -> notificationDigest.site "Publishes the rendered digest to" "HTTPS/JSON, shared-secret ingest" "Layer Run"
@@ -48,5 +46,6 @@ chatgpt -> notificationDigest.site "Reads daily editions and lane posts from" "H
 
 // ── Secrets and delivery tooling ─────────────────────────────────────────────
 notificationDigest.runner -> keyVault "Resolves its runtime secrets from" "Key Vault references, managed identity" "Layer Run"
+notificationDigest.runner -> keyVault "Reads and rewrites the Codex login in" "Key Vault secret, managed identity, under the state lease" "Layer Run"
 notificationDigest.runner -> imageRegistry "Is started from the pinned image in" "OCI over HTTPS, read-only token"
 githubActions -> notificationDigest.runner "Applies the pinned image, schedules and settings of" "Terraform, Azure OIDC"
