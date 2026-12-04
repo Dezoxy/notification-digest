@@ -69,7 +69,7 @@ def _parse_utc(created_at: str) -> datetime:
 def _daily_separator_label(created_at: str) -> str:
     """Render `created_at` as the weekly prompt's "Weekday, D Month" separator label.
 
-    Europe/Budapest, per CLAUDE.md's storage-stays-UTC / convert-at-render-
+    Europe/Budapest, per AGENTS.md's storage-stays-UTC / convert-at-render-
     time convention and identical to digest/daily.py's `_briefing_separator_label`
     -- the source daily brief's own creation instant, not "now" (a daily
     brief written on Tuesday keeps that label regardless of when the weekly

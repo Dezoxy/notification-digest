@@ -15,6 +15,5 @@
 ## Conventions
 
 `PLAN.md` at the repository root holds the build plan, the repo layout tree and
-the component specs. `CLAUDE.md` (and its twin `AGENTS.md`) hold the working
-rules for this repository. This folder holds everything that outlives a single
-change.
+the component specs. `AGENTS.md` holds the working rules for this repository.
+This folder holds everything that outlives a single change.

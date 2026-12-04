@@ -153,7 +153,7 @@ CREATE TABLE IF NOT EXISTS polymarket_probs (
 -- makes `write_deltas`' INSERT OR REPLACE idempotent: a re-run over the
 -- same window (crash-and-retry, or a caller invoking this twice for the
 -- same digest) upserts in place instead of duplicating rows -- the
--- idempotency contract CLAUDE.md's hard rules require of all state here.
+-- idempotency contract AGENTS.md's hard rules require of all state here.
 -- No FK to `digests(id)` -- deliberately matching this table's spec exactly
 -- (PLAN.md §11.3); every row is written in the same call that already holds
 -- a just-created, valid `digest_id` (see write_deltas), so the omission
@@ -1861,7 +1861,7 @@ def write_deltas(conn: sqlite3.Connection, digest_id: int, deltas: list[dict[str
 
     Written with `INSERT OR REPLACE`, keyed on the table's own PRIMARY KEY
     `(digest_id, slug)` -- the §11.3 guardrail this directly upholds: a
-    re-run over the same window must not duplicate rows (CLAUDE.md's
+    re-run over the same window must not duplicate rows (AGENTS.md's
     idempotent-state hard rule, the same contract `commit_new_items`'s
     `ON CONFLICT ... DO NOTHING` dedup and `create_digest`'s
     snapshot-scoped item stamping already uphold elsewhere in this module).

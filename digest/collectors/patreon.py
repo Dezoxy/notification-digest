@@ -35,7 +35,7 @@ there is nothing to infer from page markers, and no ambiguity between "no
 new posts" and "no longer a patron".
 
 ToS POSTURE: Patreon's terms prohibit automated access. This is the same
-accepted-risk stance CLAUDE.md records for the X collector ("twikit,
+accepted-risk stance AGENTS.md records for the X collector ("twikit,
 cookie session, unofficial API -- ToS risk accepted by the owner"), with
 one difference worth keeping in view: the X account is free, whereas an
 adverse action here costs a PAID subscription. Volume is one request per
@@ -445,7 +445,7 @@ def collect(
 
     state = _authorization_state(posts)
     if state == "unauthorized":
-        # Back off, never retry-loop -- CLAUDE.md's standing rule for
+        # Back off, never retry-loop -- AGENTS.md's standing rule for
         # session-based collectors. The failure banner and the unit's
         # OnFailure alert are what tell the owner to refresh the cookie
         # from the chromium container.

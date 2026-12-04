@@ -37,7 +37,7 @@ docs explaining why a worker lives where it no longer lives.
    | Where | What it claims |
    | --- | --- |
    | `README.md` | architecture diagram, run-mode table, delivery channels, deployment chain, repo pointers |
-   | `CLAUDE.md` + `AGENTS.md` | conventions, verification commands, workflow — **twins: check them against each other too** (they drift independently; where they state the same rule, the wording must agree) |
+   | `AGENTS.md` | conventions, verification commands, workflow, and the agent harness (`.codex/rules/`) |
    | `PLAN.md` | the §3 layout tree, phase status |
    | `workers/news-site/README.md` | trust model, routes, deploy steps, source layout table |
    | `workers/news-site/test/README.md` | test contract, verification recipes |
@@ -57,7 +57,6 @@ docs explaining why a worker lives where it no longer lives.
    - a command the doc gives -> run it (or `--dry-run`/`--help` it if it
      mutates something)
    - a list or table -> count the real thing and compare
-   - a "twins" rule -> diff the two files' overlapping sections
    - an imported architecture document -> `make view`, open the
      Documentation tab, and confirm its title appears in both the page and
      the navigation (the PDF normalises heading levels and cannot show this;

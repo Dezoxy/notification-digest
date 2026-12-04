@@ -75,7 +75,7 @@
       "groupName": "github workflow dependencies"
     },
     {
-      "description": "Group the news-site Worker toolchain. prettier and wrangler are one subtree's devDependencies with their own Node toolchain (CLAUDE.md's Conventions: npm/prettier/node --test, NOT ruff/pytest), and a bump to either is verified by the same `cd workers/news-site && npm ci && npm test` run -- so one PR, one verification.",
+      "description": "Group the news-site Worker toolchain. prettier and wrangler are one subtree's devDependencies with their own Node toolchain (AGENTS.md's Conventions: npm/prettier/node --test, NOT ruff/pytest), and a bump to either is verified by the same `cd workers/news-site && npm ci && npm test` run -- so one PR, one verification.",
       "matchFileNames": [
         "workers/news-site/package.json"
       ],

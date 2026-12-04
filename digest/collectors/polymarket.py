@@ -1,6 +1,6 @@
 """Polymarket prediction-market collector: swing-detection over the top-N markets by volume.
 
-See CLAUDE.md and the feature spec this module implements for the full
+See AGENTS.md and the feature spec this module implements for the full
 rationale. This module is synchronous (urllib), matching rss.py -- the
 caller (digest/main.py) runs collectors sequentially, one at a time, so
 there is nothing else in flight to block on.

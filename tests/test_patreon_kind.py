@@ -2,7 +2,7 @@
 
 No Claude CLI and no network. `run_codex` is mocked at the boundary
 digest/patreon.py imports it from, and `_send_message` at the boundary
-digest/publish.py posts through -- mirroring how CLAUDE.md requires the
+digest/publish.py posts through -- mirroring how AGENTS.md requires the
 collector and emailer boundaries to be mocked.
 """
 

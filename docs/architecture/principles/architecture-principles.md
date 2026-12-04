@@ -34,7 +34,7 @@ conventions and history actually evidence — not an aspirational list.
   disagree with itself.
 - **Implication:** `digest/config.py` is the only module allowed to call
   `os.environ`/`os.getenv`; every other module receives values passed in
-  (CLAUDE.md, Conventions). Adding a setting means adding it to `Config`, never
+  (AGENTS.md, Conventions). Adding a setting means adding it to `Config`, never
   reading it ad hoc wherever it happens to be needed.
 
 ### P-04 No secrets in git, logs, or images

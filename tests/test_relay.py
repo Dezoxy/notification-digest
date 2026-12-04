@@ -1,7 +1,7 @@
 """Tests for the `relay` run mode: pure helpers, relay_channel, config, and run_relay.
 
 Telethon is the external boundary and is monkeypatched throughout -- per
-CLAUDE.md, tests never reach the network. `FakeRelayClient` honors
+AGENTS.md, tests never reach the network. `FakeRelayClient` honors
 `digest.relay.RelayClientLike`'s duck-typed surface (plus the connection
 lifecycle methods `_client_ready`/`_prefetch_dialogs` need, for the
 `run_relay` end-to-end tests), the same "no real Telethon object in the

@@ -168,7 +168,7 @@ def _deliver_email(
     did, including for a pending resend: the reader should see when the
     email actually went out, not when the digest was originally summarized.
     Both are converted to Europe/Budapest at this render-time boundary per
-    CLAUDE.md (storage stays UTC).
+    AGENTS.md (storage stays UTC).
 
     On failure the digest row is left `email_sent = 0` (the caller never
     marks this channel), so the next run's `get_pending_digests` pass
