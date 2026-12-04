@@ -12,7 +12,7 @@ FROM python:3.14-slim-bookworm
 # Pinned uv release tag (not :latest) for reproducible builds. Renovate
 # tracks COPY --from=<image>:<tag> references, so it can open a bump PR here
 # same as it does for FROM lines.
-COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
 
 # --- Node.js + Codex CLI ---
 # The Codex CLI is an npm package with a Node launcher; bookworm's apt Node 18
