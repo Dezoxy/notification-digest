@@ -81,7 +81,7 @@ def test_translate_digest_success_returns_repaired_markdown(monkeypatch):
         captured.update(prompt=prompt, model=model, timeout_seconds=timeout_seconds, effort=effort)
         return _VALID_HU_OUTPUT
 
-    monkeypatch.setattr(translate_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(translate_mod, "run_codex", fake_run_claude)
 
     result, model_run = translate_digest(
         "**TL;DR:** Something happened.\n\n## A section\n\ntext\n",
@@ -96,13 +96,13 @@ def test_translate_digest_success_returns_repaired_markdown(monkeypatch):
     # No `effort` passed by this caller, so the _TRANSLATE_EFFORT_DEFAULT
     # default applies -- see its comment for why that default is "high".
     assert captured["effort"] == "high"
-    # The primary (run_claude with `model`) served, with no internal
+    # The primary (run_codex with `model`) served, with no internal
     # safeguards-refusal retry -- model_run names `model` itself.
     assert model_run == ModelRun(model="sonnet", effort="high", fallback=False)
 
 
 def test_translate_digest_honours_caller_supplied_effort(monkeypatch):
-    """A caller-supplied `effort` reaches run_claude AND the provenance ModelRun.
+    """A caller-supplied `effort` reaches run_codex AND the provenance ModelRun.
 
     The knob exists so the deployed TRANSLATE_EFFORT (digest/main.py passes
     `cfg.translate_effort`) actually changes the call -- and so the effort the
@@ -115,7 +115,7 @@ def test_translate_digest_honours_caller_supplied_effort(monkeypatch):
         captured.update(effort=effort)
         return _VALID_HU_OUTPUT
 
-    monkeypatch.setattr(translate_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(translate_mod, "run_codex", fake_run_claude)
 
     result, model_run = translate_digest(
         "**TL;DR:** Something happened.\n\n## A section\n\ntext\n",
@@ -134,7 +134,7 @@ def test_translate_digest_run_claude_failure_returns_none_and_logs_warning(monke
     def boom(*args, **kwargs):
         raise SummarizeError("claude -p exited 1")
 
-    monkeypatch.setattr(translate_mod, "run_claude", boom)
+    monkeypatch.setattr(translate_mod, "run_codex", boom)
 
     with caplog.at_level("WARNING"):
         result = translate_digest("body", allowed_urls=set(), model="sonnet", timeout_seconds=60)
@@ -148,7 +148,7 @@ def test_translate_digest_run_claude_failure_returns_none_and_logs_warning(monke
 def test_translate_digest_validation_failure_returns_none(monkeypatch, caplog):
     # A refusal/empty-prose output with no real "## " heading must fail
     # validate_output's contract exactly like the English path does.
-    monkeypatch.setattr(translate_mod, "run_claude", lambda *a, **k: "I can't help with that.")
+    monkeypatch.setattr(translate_mod, "run_codex", lambda *a, **k: "I can't help with that.")
 
     with caplog.at_level("WARNING"):
         result = translate_digest("body", allowed_urls=set(), model="sonnet", timeout_seconds=60)
@@ -165,7 +165,7 @@ def test_translate_digest_reverses_backtick_escape_in_output(monkeypatch):
     # reader must never see the raw escape token in a delivered digest.
     monkeypatch.setattr(
         translate_mod,
-        "run_claude",
+        "run_codex",
         lambda *a, **k: "## Fejléc\n\nEz egy \\u0060kód\\u0060 részlet.\n",
     )
 
@@ -183,7 +183,7 @@ def test_translate_digest_applies_link_allowlist_repair(monkeypatch):
     # identical enforce_link_allowlist provenance pass.
     monkeypatch.setattr(
         translate_mod,
-        "run_claude",
+        "run_codex",
         lambda *a, **k: (
             "## Fejléc\n\n"
             "Ismert forrás[¹](https://known.example/a) és "
@@ -200,7 +200,7 @@ def test_translate_digest_applies_link_allowlist_repair(monkeypatch):
 
 
 def test_translate_digest_passes_allowed_urls_through_unmodified(monkeypatch):
-    monkeypatch.setattr(translate_mod, "run_claude", lambda *a, **k: _VALID_HU_OUTPUT)
+    monkeypatch.setattr(translate_mod, "run_codex", lambda *a, **k: _VALID_HU_OUTPUT)
 
     captured = {}
     real_enforce = translate_mod.enforce_link_allowlist
@@ -229,14 +229,14 @@ def test_translate_digest_refusal_retries_with_fallback_model_same_prompt(monkey
             raise SafeguardsRefusalError("claude -p exited 1: API safety classifier flagged")
         return _VALID_HU_OUTPUT
 
-    monkeypatch.setattr(translate_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(translate_mod, "run_codex", fake_run_claude)
 
     result, model_run = translate_digest(
         "body",
         allowed_urls=set(),
         model="sonnet",
         timeout_seconds=60,
-        fallback_model="claude-sonnet-4-6",
+        fallback_model="gpt-6.2-sol",
     )
 
     assert result == _VALID_HU_OUTPUT
@@ -244,7 +244,7 @@ def test_translate_digest_refusal_retries_with_fallback_model_same_prompt(monkey
     first_prompt, first_model, _, _ = calls[0]
     second_prompt, second_model, _, _ = calls[1]
     assert first_model == "sonnet"
-    assert second_model == "claude-sonnet-4-6"
+    assert second_model == "gpt-6.2-sol"
     # The fallback call must use the IDENTICAL prompt as the primary call --
     # this is a same-content, different-model retry, not a rebuilt prompt.
     assert second_prompt == first_prompt
@@ -252,18 +252,18 @@ def test_translate_digest_refusal_retries_with_fallback_model_same_prompt(monkey
     # `_primary` closure and has no visibility into `_primary`'s own inner
     # SafeguardsRefusalError -> fallback_model retry, so it would otherwise
     # mislabel this call's provenance as `model` ("sonnet") even though
-    # `fallback_model` ("claude-sonnet-4-6") is what actually produced the
+    # `fallback_model` ("gpt-6.2-sol") is what actually produced the
     # output -- translate_digest's own `served_model` tracking must correct
     # this. `fallback=False` because no OpenRouter leg was involved; this is
     # still, from run_with_fallbacks' point of view, the primary path.
-    assert model_run == ModelRun(model="claude-sonnet-4-6", effort="high", fallback=False)
+    assert model_run == ModelRun(model="gpt-6.2-sol", effort="high", fallback=False)
 
 
 def test_translate_digest_refusal_with_no_fallback_model_returns_none(monkeypatch, caplog):
     def fake_run_claude(prompt, model, timeout_seconds, effort):
         raise SafeguardsRefusalError("claude -p exited 1: API safety classifier flagged")
 
-    monkeypatch.setattr(translate_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(translate_mod, "run_codex", fake_run_claude)
 
     with caplog.at_level("WARNING"):
         result = translate_digest(
@@ -281,18 +281,18 @@ def test_translate_digest_refusal_on_both_primary_and_fallback_returns_none(monk
         calls.append(model)
         raise SafeguardsRefusalError("claude -p exited 1: API safety classifier flagged")
 
-    monkeypatch.setattr(translate_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(translate_mod, "run_codex", fake_run_claude)
 
     result = translate_digest(
         "body",
         allowed_urls=set(),
         model="sonnet",
         timeout_seconds=60,
-        fallback_model="claude-sonnet-4-6",
+        fallback_model="gpt-6.2-sol",
     )
 
     assert result is None
-    assert calls == ["sonnet", "claude-sonnet-4-6"]
+    assert calls == ["sonnet", "gpt-6.2-sol"]
 
 
 def test_translate_digest_plain_summarize_error_does_not_trigger_fallback(monkeypatch):
@@ -302,15 +302,15 @@ def test_translate_digest_plain_summarize_error_does_not_trigger_fallback(monkey
         calls.append(model)
         raise SummarizeError("claude -p returned empty output")
 
-    monkeypatch.setattr(translate_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(translate_mod, "run_codex", fake_run_claude)
 
     result = translate_digest(
         "body",
         allowed_urls=set(),
         model="sonnet",
         timeout_seconds=60,
-        fallback_model="claude-sonnet-4-6",
+        fallback_model="gpt-6.2-sol",
     )
 
     assert result is None
-    assert calls == ["sonnet"]  # run_claude called exactly once -- no fallback attempt
+    assert calls == ["sonnet"]  # run_codex called exactly once -- no fallback attempt

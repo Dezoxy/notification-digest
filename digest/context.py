@@ -1,4 +1,4 @@
-"""Builds the arc-context ("background primer") prompt and invokes the Claude CLI.
+"""Builds the arc-context ("background primer") prompt and invokes the Codex CLI.
 
 PLAN.md §11.6, "context mode": a short, DURABLE background primer per story
 arc -- what the Strait of Hormuz is, who controls it, why it structurally
@@ -13,10 +13,10 @@ generates a primer ONCE per arc and never regenerates it -- there is no
 `run_daily`), on purpose.
 
 A sibling of digest/translate.py, kept as its own small module for the
-identical reason that one is: a distinct, single-purpose, TOOLLESS Claude CLI
+identical reason that one is: a distinct, single-purpose, TOOLLESS Codex CLI
 call with its own prompt contract (prompts/arc-context.md), not another
 summarization concern folded into digest/summarize.py. Reuses summarize.py's
-`run_claude` exactly like translate.py does -- no tools, no web access, a
+`run_codex` exactly like translate.py does -- no tools, no web access, a
 plain prompt-in/text-out call -- and `enforce_link_allowlist` for the
 identical link-provenance reason given on `generate_arc_context` below.
 
@@ -51,23 +51,21 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
 from pathlib import Path
 
 from digest.summarize import (
-    FallbackLeg,
     SummarizeError,
     enforce_link_allowlist,
-    run_claude,
-    run_with_fallbacks,
+    run_codex,
+    run_model,
 )
 
 logger = logging.getLogger(__name__)
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "arc-context.md"
 
-# Fixed, not threaded from Config the way digest/summarize.py's `run_claude`
-# effort is (CLAUDE_EFFORT): mirrors digest/translate.py's own
+# Fixed, not threaded from Config the way digest/summarize.py's `run_codex`
+# effort is (CODEX_EFFORT): mirrors digest/translate.py's own
 # `_TRANSLATE_EFFORT` reasoning exactly -- writing 3-5 paragraphs of
 # durable, mostly-already-known background about a single named place/actor/
 # institution is closer to translation's "no editorial judgment" shape
@@ -81,7 +79,7 @@ _CONTEXT_EFFORT = "medium"
 # model to output, verbatim and alone, when the label is too vague/generic to
 # write real background about (e.g. "Also this window" leaking through, or a
 # label so thin it names no actual place/actor/institution). Checked after
-# `.strip()` -- run_claude already strips its stdout, but this module strips
+# `.strip()` -- run_codex already strips its stdout, but this module strips
 # again defensively rather than assuming that upstream contract never
 # changes.
 _INSUFFICIENT_CONTEXT_SENTINEL = "INSUFFICIENT_CONTEXT"
@@ -149,7 +147,7 @@ def build_context_prompt(label: str) -> str:
 def _validate_context_output(output: str) -> None:
     """Accept the INSUFFICIENT_CONTEXT sentinel or any non-empty text; reject only emptiness.
 
-    `run_with_fallbacks` (digest/summarize.py) needs a single `validate`
+    `run_model` (digest/summarize.py) needs a single `validate`
     callable to decide, per leg, whether that leg's output counts as a
     success -- mirroring digest/positions.py's `_validate_positions_output`
     for the identical reason: the model correctly reporting
@@ -166,7 +164,7 @@ def _validate_context_output(output: str) -> None:
     thing this function actually rejects is empty/whitespace-only text
     surviving neither case -- a refusal, an empty answer -- which
     `generate_arc_context` itself already treats as a failure once
-    `run_with_fallbacks` returns it.
+    `run_model` returns it.
     """
     if output.strip() == _INSUFFICIENT_CONTEXT_SENTINEL:
         return
@@ -178,8 +176,6 @@ def generate_arc_context(
     label: str,
     model: str,
     timeout_seconds: int,
-    fallbacks: Sequence[FallbackLeg] = (),
-    fallback_budget_seconds: int = 180,
 ) -> str | None:
     """Generate one arc's background primer. Never raises; None on any failure.
 
@@ -201,30 +197,23 @@ def generate_arc_context(
     return value (the caller cannot and does not need to tell them apart --
     see `_generate_arc_context_primers`'s own docstring for why that
     collapsing is actually the right call, not a gap):
-    1. `run_claude` itself fails (non-zero exit, empty stdout, a timeout, or
+    1. `run_codex` itself fails (non-zero exit, empty stdout, a timeout, or
        -- unlike `translate_digest` -- ANY `SafeguardsRefusalError` too,
-       including a refusal, with no SAME-PROVIDER fallback-model retry: a
+       including a refusal, with no fallback-model retry: a
        short, factual background primer about a real place/actor/institution
        has no plausible reason to trip a real-time safety classifier the way
        a security-heavy NEWS digest can, so this module still does not carry
-       `translate_digest`'s Claude-to-Claude `fallback_model` machinery --
+       `translate_digest`'s `fallback_model` machinery --
        there is no observed failure mode here that machinery would
        meaningfully address, and PLAN.md §11.6's own Config list
        (CONTEXT_MODEL, CONTEXT_TIMEOUT_SECONDS -- no fallback field)
-       confirms this was the intended shape. This is UNRELATED to, and
-       unchanged by, the `fallbacks`/Claude API chain documented below: that
-       chain reaches for the API instead of the CLI on ANY primary failure
-       (subscription limits, transient CLI errors -- not just a safeguards
-       refusal), which is exactly why `run_with_fallbacks` catches every
-       failure shape uniformly rather than special-casing
-       `SafeguardsRefusalError` the way `translate_digest` still does for
-       its own, narrower, same-provider retry.
+       confirms this was the intended shape.
     2. The model's own `INSUFFICIENT_CONTEXT` sentinel (prompts/
        arc-context.md's escape hatch for a label too vague to write real
        background about) -- logged at INFO, not WARNING, since this is an
        expected, correctly-working outcome, not a failure.
     3. Empty/whitespace-only output surviving both of the above (defensive;
-       `run_claude` itself already raises on empty stdout, so this is belt-
+       `run_codex` itself already raises on empty stdout, so this is belt-
        and-suspenders against a hypothetical future change to that
        contract).
 
@@ -268,24 +257,10 @@ def generate_arc_context(
     `_TRUNCATION_MARKER` appended when truncation actually happens, so a
     reader (or this codebase's own tests) can tell a cut-short primer apart
     from one that legitimately ended at exactly the cap.
-
-    `fallbacks` (default `()`, matching every existing direct call and
-    test) is this primer's own Claude API chain, on the LIGHT tier
-    (`Config.fallback_light_models`, the same tier `translate_digest` uses
-    -- see digest/main.py's `_fallback_legs`): writing a few short,
-    factual paragraphs is closer to translation's "no editorial judgment"
-    shape than to window/daily summarization's (`_CONTEXT_EFFORT`'s own
-    comment). `fallback_budget_seconds` (default 180) is the SHARED
-    wall-clock budget every leg of that chain draws from together -- see
-    digest/summarize.py's `run_with_fallbacks` for the full mechanics.
-    Validated with `_validate_context_output` (above), NOT the bare
-    `validate_output` this function deliberately never applies to its own
-    primary output either -- see that function's own docstring for why
-    `INSUFFICIENT_CONTEXT` must count as a leg succeeding, not failing.
     """
     try:
         prompt = build_context_prompt(label)
-        # `run_with_fallbacks` now also returns a `ModelRun` reporting which
+        # `run_model` now also returns a `ModelRun` reporting which
         # model/effort actually served -- discarded here, not threaded
         # through `generate_arc_context`'s own return: a primer is
         # background enrichment, not a digest (see this function's own
@@ -293,11 +268,8 @@ def generate_arc_context(
         # (digest/main.py's `_deliver`/`run_daily`/`run_weekly` persist it
         # via `create_digest`'s `provenance` column) -- there is no digest
         # row here for a primer's provenance to attach to.
-        output, _model_run = run_with_fallbacks(
-            primary=lambda: run_claude(prompt, model, timeout_seconds, effort=_CONTEXT_EFFORT),
-            fallbacks=fallbacks,
-            prompt=prompt,
-            budget_seconds=fallback_budget_seconds,
+        output, _model_run = run_model(
+            primary=lambda: run_codex(prompt, model, timeout_seconds, effort=_CONTEXT_EFFORT),
             primary_model=model,
             primary_effort=_CONTEXT_EFFORT,
             validate=_validate_context_output,

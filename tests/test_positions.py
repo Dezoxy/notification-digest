@@ -344,7 +344,7 @@ class TestSummarizePositions:
             captured["effort"] = effort
             return output
 
-        monkeypatch.setattr(positions_mod, "run_claude", fake_run_claude)
+        monkeypatch.setattr(positions_mod, "run_codex", fake_run_claude)
         return captured
 
     def test_a_briefing_is_returned_and_validated(self, monkeypatch):

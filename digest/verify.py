@@ -2,16 +2,10 @@
 
 A sibling of digest/daily.py and digest/translate.py, kept as its own module
 rather than folded into digest/summarize.py: this is the ONLY code path in
-the whole pipeline that ever invokes `claude -p` with tools enabled (see
-run_claude_verify's own docstring for the security posture that demands),
-which makes it a genuinely different kind of call from every other one in
-summarize.py -- different CLI flags, a different output format, a different
-parsing contract (a JSON-lines transcript, not plain text), and a dedicated
-failure type (VerificationUnavailable) that its caller soft-fails on. Living
-in its own module keeps digest/summarize.py's `run_claude` (used by every
-window/daily/translate call site today) byte-identical, and keeps this
-pass's much larger, more defensive parsing logic from bloating a module that
-already exceeds 1600 lines.
+the whole pipeline that invokes `codex exec` with a tool enabled (live web
+search; see run_codex_verify's docstring for the security posture), it
+returns the pages the model opened alongside its text, and it has a dedicated
+failure type (VerificationUnavailable) that its caller soft-fails on.
 
 It still reuses digest/summarize.py's `validate_output`, `enforce_link_
 allowlist`, `strip_tldr_citations`, and `renumber_citations` rather than
@@ -23,18 +17,16 @@ briefing in this codebase has to satisfy.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
-import subprocess
-import tempfile
 import urllib.parse
 from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from digest.config import claude_subprocess_env
+from digest.codex_cli import CodexError, run_exec
+from digest.config import codex_subprocess_env
 from digest.summarize import (
     enforce_link_allowlist,
     renumber_citations,
@@ -51,293 +43,59 @@ _BUDAPEST_TZ = ZoneInfo("Europe/Budapest")
 class VerificationUnavailable(Exception):
     """Raised when the verification pass could not produce a trustworthy result.
 
-    Covers three distinct failure classes, deliberately folded into ONE
-    exception type rather than three: a `claude -p` process-level failure
-    (non-zero exit, timeout, empty stdout -- the same shapes
-    digest/summarize.py's `run_claude` guards against for the toolless
-    calls), and a transcript-shape surprise (the JSON-lines stream didn't
-    look like what this module was written against -- see
-    parse_verify_transcript's own docstring for the full defensive
-    philosophy). The caller (digest/main.py's `run_daily`) does not need to
-    distinguish WHY verification failed -- PLAN.md §11.4's contract is
-    "unverified-on-time beats no brief" regardless of which of these three
-    things went wrong, so every one of them routes to the identical
-    soft-fail: ship the draft, prepend the code-generated
-    "⚠ verification unavailable this run" banner, keep going. Messages must
-    never include the verify prompt's own text or the CLI's raw
-    stdout/stderr, mirroring digest/summarize.py's `SummarizeError` -- the
-    prompt embeds the day's own briefing content, and a future transcript
-    could embed fetched web content too.
+    Covers every failure of the `codex exec` call itself: a non-zero exit, a
+    timeout, a failed turn or an empty answer. The caller (digest/main.py's
+    `run_daily`) does not need to distinguish WHY verification failed --
+    PLAN.md §11.4's contract is "unverified-on-time beats no brief", so every
+    one of them routes to the identical soft-fail: ship the draft, prepend the
+    code-generated "⚠ verification unavailable this run" banner, keep going.
+    Messages must never include the verify prompt's own text or the CLI's raw
+    output, mirroring digest/summarize.py's `SummarizeError` -- the prompt
+    embeds the day's own briefing content, and the output could embed fetched
+    web content too.
     """
 
 
-# The built-in tool set this pass enables -- and the ONLY tools enabled
-# anywhere in this codebase's `claude -p` calls (every other call site,
-# window/daily/translate, passes `--tools ""`; see digest/summarize.py's
-# `run_claude`). WebSearch to find independent coverage, WebFetch to read a
-# specific candidate page -- nothing else: no Bash, no file access, nothing
-# that could act on the local machine even if a fetched page's prompt
-# injection somehow induced a tool call outside what this prompt asks for.
-_VERIFY_TOOLS = "WebSearch,WebFetch"
-
-# `claude -p --output-format stream-json` (live-verified against the
-# installed CLI, 2026-08-10) requires `--verbose` or the CLI refuses to
-# start at all ("Error: When using --print, --output-format=stream-json
-# requires --verbose") -- this is not optional plumbing, it's a hard
-# precondition of the flag combination this function depends on.
-#
-# `--permission-mode bypassPermissions` is required too, separately from
-# `--tools`: live-verified that WITHOUT it, WebSearch/WebFetch calls are
-# silently DENIED (they show up in the result's `permission_denials` array)
-# and the model falls back to answering from its own training data instead
-# of anything it actually fetched -- exactly the failure mode Wall 2 exists
-# to prevent, and one that would otherwise fail SILENTLY (the CLI still
-# exits 0 with a plausible-looking answer). `--tools` alone only controls
-# which tools EXIST for this session; whether an existing tool may actually
-# run without an interactive approval prompt is `--permission-mode`'s job.
-# This is safe specifically because `--tools` has already narrowed the
-# session to WebSearch/WebFetch -- there is nothing more dangerous for
-# `bypassPermissions` to unlock here.
-_VERIFY_CLI_ARGS = (
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--tools",
-    _VERIFY_TOOLS,
-    "--permission-mode",
-    "bypassPermissions",
-)
-
-
-def run_claude_verify(
+def run_codex_verify(
     prompt: str, model: str, timeout_seconds: int, effort: str
 ) -> tuple[str, list[str]]:
-    """Invoke `claude -p` with WebSearch/WebFetch enabled; return (text, visited_urls).
+    """Run the verify prompt through `codex exec` with live web search.
 
-    Mirrors digest/summarize.py's `run_claude` on subprocess safety --
-    neutral empty cwd (so the CLI's auto-ingested workspace context,
-    CLAUDE.md/git state, never leaks into the prompt), the scrubbed
-    `claude_subprocess_env()` allowlist (PATH/HOME/USER/CLAUDE_CONFIG_DIR
-    only, so a tool call has nothing to read TG_SESSION/SMTP_PASSWORD/etc.
-    out of), `text=True, encoding="utf-8"` for the same non-ASCII-safe
-    reason -- but genuinely diverges on the flags themselves, which is why
-    this is its own function rather than a `run_claude` parameter: `--tools
-    ""` becomes `--tools "WebSearch,WebFetch"`, `--output-format text`
-    becomes `--output-format stream-json --verbose` (needed to get a
-    tool-use transcript at all -- `--output-format json`'s single result
-    object carries no transcript, only the final text; live-verified
-    against the installed CLI), and `--permission-mode bypassPermissions`
-    is added (see `_VERIFY_CLI_ARGS`'s own comment for why it's required
-    and why it's safe here specifically).
+    Returns `(text, visited_urls)`. This is the one call in this codebase that
+    enables a tool. Everything else stays locked down exactly as for a toolless
+    call (digest/codex_cli.py's `run_exec`): no shell, no file access, a
+    scrubbed environment and a neutral working directory. The web tool is the
+    provider's hosted search. It ran in testing with the sandbox's own network
+    access off, so a fetched page's prompt injection has nothing on this
+    machine to act on.
 
-    `text` is the model's final response text (the CLI's terminal `result`
-    record's own `result` field). `visited_urls` is the deduplicated,
-    order-preserving list of every URL this run's WebFetch tool calls
-    actually requested -- see `parse_verify_transcript` for the full
-    extraction contract, in particular why WebSearch's own candidate links
-    are deliberately NOT included.
+    `visited_urls` is PLAN.md §11.4's Wall 2: "the allowlist widens ONLY with
+    URLs the verifier provably fetched, extracted deterministically from the
+    CLI transcript, never from model prose." They come from the CLI's
+    structured `web_search` events whose action is `open_page`
+    (digest/codex_cli.py's `parse_events`), deduplicated in first-seen order.
+    A search lists candidate links the model has SEEN, not pages it has READ,
+    so search results are excluded on purpose; prompts/verify-daily.md tells
+    the model the same rule this enforces mechanically. Small differences
+    between an opened URL and how the model cites it (tracking params, a
+    trailing slash) are absorbed by `widen_allowed_urls`, not guessed here.
 
-    Raises `VerificationUnavailable` -- never `SummarizeError`, this
-    function's failure surface is deliberately separate from every other
-    `claude -p` call site's -- on a non-zero exit, a timeout, or any
-    transcript-shape surprise `parse_verify_transcript` detects. Never
-    raises for "the model didn't find anything to verify" -- that is
-    normal, valid output (an empty `visited_urls`, non-empty `text`), not a
-    failure.
+    The event shape is observed behaviour of codex-cli 0.172.0, not a
+    documented contract. If it drifts, events are skipped and `visited_urls`
+    shrinks: a citation then loses its link downstream
+    (`enforce_link_allowlist`). An unopened URL can never get through.
+
+    Raises `VerificationUnavailable` -- never `SummarizeError` -- on any
+    failure of the call. "The model found nothing to verify" is not a failure:
+    it is an empty `visited_urls` with non-empty `text`.
     """
     try:
-        # cwd is a fresh empty directory, identical rationale to run_claude's
-        # own neutral_cwd: the CLI auto-ingests workspace context from
-        # wherever it runs, and this call's prompt must be the only input.
-        with tempfile.TemporaryDirectory(prefix="digest-claude-verify-") as neutral_cwd:
-            result = subprocess.run(
-                [
-                    "claude",
-                    "-p",
-                    "--model",
-                    model,
-                    *_VERIFY_CLI_ARGS,
-                    "--effort",
-                    effort,
-                ],
-                input=prompt,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=timeout_seconds,
-                env=claude_subprocess_env(),
-                cwd=neutral_cwd,
-            )
-    except subprocess.TimeoutExpired as exc:
-        raise VerificationUnavailable(
-            f"claude -p (verify) timed out after {timeout_seconds}s"
-        ) from exc
-
-    if result.returncode != 0:
-        # stdout/stderr suppressed from the message entirely, identical
-        # posture to run_claude's own non-zero-exit branch: this prompt
-        # embeds the day's own briefing content, and the CLI can echo
-        # submitted text in its diagnostics.
-        raise VerificationUnavailable(
-            f"claude -p (verify) exited {result.returncode} (stdout suppressed, "
-            f"{len(result.stdout)} chars; stderr suppressed, {len(result.stderr)} "
-            "chars -- rerun manually to inspect)"
+        result = run_exec(
+            prompt, model, timeout_seconds, effort, codex_subprocess_env(), web_search=True
         )
-
-    return parse_verify_transcript(result.stdout)
-
-
-def parse_verify_transcript(stdout: str) -> tuple[str, list[str]]:
-    """Deterministically extract (final_text, visited_urls) from a `stream-json` transcript.
-
-    PLAN.md §11.4's Wall 2: "the allowlist widens ONLY with URLs the
-    verifier provably fetched, extracted deterministically from the CLI
-    transcript, never from model prose." This function is that extraction.
-    `stdout` is `claude -p --output-format stream-json --verbose`'s raw
-    output: one JSON object per line (a "system" init record, alternating
-    "assistant"/"user" turn records, and a terminal "result" record --
-    live-verified against the installed CLI, 2026-08-10).
-
-    DEFENSIVE PHILOSOPHY (PLAN.md §11.4's "transcript is not a stable API"
-    guardrail): this transcript shape is observed behavior, not a
-    documented contract the CLI promises to keep across versions. Two
-    different strictness levels apply, deliberately:
-
-    STRICT -- raises `VerificationUnavailable` -- on anything this function
-    structurally DEPENDS on to produce a trustworthy result at all:
-    - `stdout` empty or every line blank.
-    - any non-blank line that isn't valid JSON.
-    - not exactly one "result"-type record (zero, or more than one).
-    - the result record's own `is_error` field is truthy.
-    - the result record's `result` field is missing, not a string, or
-      blank.
-    - an "assistant"-type record whose `message` isn't a dict, or whose
-      `message["content"]` isn't a list -- this is the shape every
-      tool-use lives inside, so a record built differently means this
-      function's whole extraction strategy no longer applies and any
-      `visited_urls` it produced could be silently incomplete rather than
-      genuinely empty.
-    - a `tool_use` content block named exactly "WebFetch" whose `input`
-      isn't a dict, or whose `input["url"]` is missing / not a
-      non-blank string -- WebFetch's `url` parameter is exactly what Wall
-      2 depends on; if THIS specific shape drifts, the fetched-URL
-      guarantee is no longer provable and must not be silently
-      approximated.
-
-    LENIENT -- skipped, never raised -- on everything this function does
-    NOT depend on:
-    - any record whose `type` isn't "assistant" (system/user/
-      rate_limit_event/other records -- this function only needs the
-      assistant turns' own tool calls).
-    - any content block whose `type` isn't "tool_use" (text/thinking/other
-      block kinds -- not this function's concern).
-    - any `tool_use` block whose `name` isn't "WebFetch" (WebSearch calls
-      in particular -- see below for why their results are excluded on
-      purpose, not by omission).
-
-    WHY ONLY WebFetch, NEVER WebSearch: a WebSearch tool_result carries
-    candidate links the model has SEEN, not pages it has READ -- the model
-    could cite one of those links without ever having verified what's
-    actually on the page, which is exactly the unverified-citation problem
-    this whole pass exists to fix. Only a WebFetch call is "provably
-    fetched" in PLAN.md §11.4's sense: the pipeline itself retrieved that
-    URL's content. prompts/verify-daily.md's own contract ("cite ONLY pages
-    you actually fetched... WebSearch surfaces candidate sources only")
-    is written to match this extraction exactly -- the model is told the
-    same rule this function enforces mechanically, so a citation that
-    skips the WebFetch step gets stripped downstream by
-    `enforce_link_allowlist` regardless of what the prompt asked for.
-
-    The extracted URL is WebFetch's own `input.url` -- the URL the pipeline
-    REQUESTED, not any "final URL after redirects" the tool might have
-    landed on. The transcript's `tool_result` for a WebFetch call is a
-    prose summary of page content, not a structured record carrying a
-    post-redirect URL, so the requested URL is the only value this function
-    can extract with any confidence -- `digest/verify.py`'s
-    `normalize_url`/widening layer (see `widen_allowed_urls`) is what
-    absorbs small mismatches (tracking params, trailing slash, default
-    port) between that requested URL and however the model ends up citing
-    it, rather than this function guessing at a URL it never actually saw.
-
-    URLs are deduplicated, first-occurrence order preserved (a story
-    verified against the same page from two different angles doesn't need
-    two allowlist entries, and `set` iteration order is not itself
-    something later code should depend on).
-
-    `text` is the terminal result record's own `result` field, stripped --
-    this function never reads the assistant turns' own text blocks for the
-    final answer (the CLI's own terminal summary is the authoritative
-    "what did this session conclude" value, live-verified to match the
-    final assistant turn's text exactly). Model PROSE is never scanned for
-    URLs anywhere in this function -- the only URLs this function ever
-    returns come from a `tool_use` block's structured `input`, never from
-    parsing a string of text for anything URL-shaped.
-    """
-    lines = [line for line in stdout.splitlines() if line.strip()]
-    if not lines:
-        raise VerificationUnavailable("verify transcript: empty output")
-
-    records: list[dict] = []
-    for line in lines:
-        try:
-            parsed = json.loads(line)
-        except (json.JSONDecodeError, ValueError) as exc:
-            raise VerificationUnavailable("verify transcript: a line was not valid JSON") from exc
-        if not isinstance(parsed, dict):
-            raise VerificationUnavailable("verify transcript: a line was not a JSON object")
-        records.append(parsed)
-
-    result_records = [r for r in records if r.get("type") == "result"]
-    if len(result_records) != 1:
-        raise VerificationUnavailable(
-            f"verify transcript: expected exactly one 'result' record, found {len(result_records)}"
-        )
-    result_record = result_records[0]
-
-    if result_record.get("is_error"):
-        raise VerificationUnavailable("verify transcript: CLI reported is_error on the result")
-
-    text = result_record.get("result")
-    if not isinstance(text, str) or not text.strip():
-        raise VerificationUnavailable(
-            "verify transcript: result record's own 'result' field is missing or blank"
-        )
-
-    visited_urls: list[str] = []
-    seen: set[str] = set()
-    for record in records:
-        if record.get("type") != "assistant":
-            continue
-        message = record.get("message")
-        if not isinstance(message, dict):
-            raise VerificationUnavailable(
-                "verify transcript: an assistant record's 'message' was not an object"
-            )
-        content = message.get("content")
-        if not isinstance(content, list):
-            raise VerificationUnavailable(
-                "verify transcript: an assistant message's 'content' was not a list"
-            )
-        for block in content:
-            if not isinstance(block, dict) or block.get("type") != "tool_use":
-                continue
-            if block.get("name") != "WebFetch":
-                continue
-            tool_input = block.get("input")
-            if not isinstance(tool_input, dict):
-                raise VerificationUnavailable(
-                    "verify transcript: a WebFetch tool_use block's 'input' was not an object"
-                )
-            url = tool_input.get("url")
-            if not isinstance(url, str) or not url.strip():
-                raise VerificationUnavailable(
-                    "verify transcript: a WebFetch tool_use block had no usable 'url'"
-                )
-            if url not in seen:
-                seen.add(url)
-                visited_urls.append(url)
-
-    return text.strip(), visited_urls
+    except CodexError as exc:
+        raise VerificationUnavailable(str(exc)) from None
+    return result.text, list(result.opened_urls)
 
 
 # Tracking query-parameter names normalize_url strips outright, per PLAN.md
@@ -431,7 +189,7 @@ def _toggle_trailing_slash(url: str) -> str:
     with no normalization of their own.
 
     Guards against mangling a bare `scheme://` with no host/path at all
-    (not a URL shape this codebase's collectors or WebFetch calls ever
+    (not a URL shape this codebase's collectors or the web tool ever
     produce, but cheap to guard defensively rather than assume).
     """
     if url.endswith("/") and len(url) > 1 and not url.endswith("://"):
@@ -538,7 +296,7 @@ def verify_daily(
 
     Pipeline mirrors `digest/daily.py`'s `summarize_daily` and
     `digest/translate.py`'s `translate_digest`: build the prompt
-    (`build_verify_prompt`), run it (`run_claude_verify`, this module's own
+    (`build_verify_prompt`), run it (`run_codex_verify`, this module's own
     tool-enabled CLI call), validate the structural contract
     (`validate_output`, reused unchanged from `digest/summarize.py` -- at
     least one real `## ` heading, exactly the same bar every other briefing
@@ -562,7 +320,7 @@ def verify_daily(
     `enforce_link_allowlist` pass (see `digest/deliver.py`'s
     `deliver_channels` `extra_allowed_urls` parameter).
 
-    Raises `VerificationUnavailable` (from `run_claude_verify`, covering
+    Raises `VerificationUnavailable` (from `run_codex_verify`, covering
     every CLI/transcript failure shape) or `SummarizeError` (from
     `validate_output`, covering "the model's output failed the daily
     contract") -- this function does NOT catch either; PLAN.md §11.4's
@@ -575,7 +333,7 @@ def verify_daily(
     """
     resolved_now = now if now is not None else datetime.now(UTC)
     prompt = build_verify_prompt(draft_body_md, max_web_ops, resolved_now)
-    text, visited_urls = run_claude_verify(prompt, model, timeout_seconds, effort)
+    text, visited_urls = run_codex_verify(prompt, model, timeout_seconds, effort)
     validate_output(text)
     text = text.replace("\\u0060", "`")
     widened = widen_allowed_urls(allowed_urls, visited_urls)

@@ -645,7 +645,7 @@ def render_body_html(body_md: str, allowed_urls: Collection[str]) -> str:
     Three distinct threats are neutralized here, in three different layers:
 
     1. Raw HTML smuggled verbatim in message text (e.g. a hostile chat
-       message containing `<img onerror=...>` that Claude echoes into the
+       message containing `<img onerror=...>` that the model echoes into the
        digest). `&` and `<` are entity-escaped BEFORE markdown conversion,
        turning any raw tag into inert text (`&lt;img ...&gt;`) before the
        markdown converter ever sees it. Legitimate markdown syntax

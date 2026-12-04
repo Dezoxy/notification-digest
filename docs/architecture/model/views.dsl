@@ -15,7 +15,7 @@ systemLandscape "Landscape" "Which systems does the digest sit between?" {
 }
 
 systemContext notificationDigest "Context" "Who reads the digest, what writes it, and where does it come out?" {
-    include owner notificationDigest anthropic telegram smtpRelay chatgpt
+    include owner notificationDigest codex telegram smtpRelay chatgpt
     autoLayout lr
 }
 
@@ -32,13 +32,13 @@ container notificationDigest "Containers" "What are the building blocks, and whi
     include *
     exclude x patreon polymarket egressProxies hackerNews newsFeeds smtpRelay
     exclude githubActions imageRegistry keyVault
-    exclude anthropic entra
+    exclude codex
     autoLayout tb 300 150
 }
 
 container notificationDigest "Security" "What is reachable from the internet, where do secrets and identity come from, and what stays private?" {
     include notificationDigest.runner notificationDigest.state notificationDigest.site notificationDigest.siteDb
-    include owner keyVault entra githubActions chatgpt
+    include owner keyVault githubActions chatgpt
     autoLayout tb 300 150
 }
 
@@ -46,7 +46,7 @@ dynamic notificationDigest "DigestRun" "What happens during one scheduled digest
     notificationDigest.runner -> notificationDigest.state "Restores the state and reads the last-seen cursor per source" "SQLite state, Blob lease"
     notificationDigest.runner -> telegram "Fetches messages newer than the cursor" "MTProto, user session"
     notificationDigest.runner -> notificationDigest.state "Records the new items" "SQLite state, Blob lease"
-    notificationDigest.runner -> anthropic "Summarizes the window" "Claude CLI, headless subprocess"
+    notificationDigest.runner -> codex "Summarizes the window" "Codex CLI, headless subprocess"
     notificationDigest.runner -> notificationDigest.site "Publishes the rendered digest" "HTTPS/JSON, shared-secret ingest"
     notificationDigest.runner -> telegram "Sends the summary and deep links" "HTTPS, Telegram Bot API"
     notificationDigest.runner -> notificationDigest.state "Marks the digest delivered and checkpoints the state" "SQLite state, Blob lease"

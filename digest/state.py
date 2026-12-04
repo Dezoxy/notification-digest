@@ -1760,7 +1760,7 @@ def create_digest(
     happen BEFORE the email send attempt (PLAN.md §4.1): if the process
     crashes after this commits but before the send confirms, the next run
     finds a pending unsent digest and retries the send instead of
-    re-summarizing (avoids double-billing the Claude call). On any failure
+    re-summarizing (avoids a second model call). On any failure
     the whole transaction is rolled back so a digest row never exists
     without its items stamped, and vice versa.
 
@@ -2149,7 +2149,7 @@ def get_arc_keys_needing_context(conn: sqlite3.Connection, since_iso: str, limit
     the same handful of keys forever. Bounded by `LIMIT ?` at the SQL level
     (not a Python-side slice) -- the caller passes `cfg.context_max_per_run`
     (PLAN.md §11.6's `CONTEXT_MAX_PER_RUN`, default 3), so at most that many
-    `claude -p` calls are ever made from one daily run regardless of how
+    model calls are ever made from one daily run regardless of how
     large the qualifying backlog actually is.
     """
     rows = conn.execute(

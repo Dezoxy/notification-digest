@@ -4,7 +4,9 @@ Date: 2026-10-09
 
 ## Status
 
-Accepted
+Superseded by [17. Summarize with Codex on the ChatGPT subscription login](0017-summarize-with-codex-on-the-chatgpt-subscription-login.md)
+(2026-12-03). The Claude API fallback was removed there; the text below is kept
+as written because it records what was decided on 2026-10-09.
 
 Supersedes the OpenRouter provider choice in
 [2. Summarize through a fallback chain](0002-summarizer-fallback-chain.md): its

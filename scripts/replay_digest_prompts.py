@@ -10,7 +10,7 @@ publishing anything:
         --db /private/copy/state.db --out ~/digest-replay
 
 `run` rebuilds each window's exact item set (`items.digest_id`), builds one
-prompt per arm, calls `claude -p` through the production `run_claude`, applies
+prompt per arm, calls `codex exec` through the production `run_codex`, applies
 the production post-processing (the new arm additionally flattens bullet
 lists, the old production pipeline had no flattener) and asks a cheap judge
 model whether each repeated story carried a new fact. `score` computes
@@ -18,8 +18,8 @@ deterministic metrics from the saved files and writes scores.csv + report.md.
 
 Safety: the DB is opened read-only/immutable (use a COPY of production);
 `--out` must be outside this (public) repository because it holds private
-message text; `run` refuses to start unless the Claude CLI env carries an
-isolated CLAUDE_CONFIG_DIR (no ~/.claude, no CLAUDE.md) and an OAuth token.
+message text; `run` refuses to start unless CODEX_HOME is an isolated Codex
+home with its own login (not ~/.codex, no AGENTS.md).
 Nothing here delivers, publishes, e-mails or writes to the DB.
 """
 
@@ -44,10 +44,10 @@ if str(REPO_ROOT) not in sys.path:  # `python scripts/x.py` puts scripts/, not t
     sys.path.insert(0, str(REPO_ROOT))
 
 from digest import summarize as sm  # noqa: E402
-from digest.config import claude_subprocess_env  # noqa: E402
+from digest.config import codex_subprocess_env  # noqa: E402
 from digest.state import _MAX_RECENT_ARC_KEYS, Item  # noqa: E402
 
-run_claude = sm.run_claude
+run_codex = sm.run_codex
 
 ARMS = ("old", "new")
 OLD_NO_COVERAGE = "(no prior briefings in the last 24 hours)"
@@ -117,22 +117,21 @@ def check_out_dir(out: Path, repo_root: Path = REPO_ROOT) -> Path:
     return resolved
 
 
-def check_claude_env() -> None:
-    """Require an isolated Claude CLI config (token + config dir, not ~/.claude, no CLAUDE.md)."""
-    env = claude_subprocess_env()
-    if not env.get("CLAUDE_CODE_OAUTH_TOKEN"):
-        raise ReplayError("CLAUDE_CODE_OAUTH_TOKEN is not set in the Claude subprocess env")
-    config_dir = env.get("CLAUDE_CONFIG_DIR")
-    if not config_dir:
-        raise ReplayError("CLAUDE_CONFIG_DIR is not set; the eval needs an isolated config dir")
-    path = Path(config_dir).expanduser()
+def check_codex_env() -> None:
+    """Require an isolated Codex home: its own login, not ~/.codex, no AGENTS.md."""
+    codex_home = codex_subprocess_env().get("CODEX_HOME")
+    if not codex_home:
+        raise ReplayError("CODEX_HOME is not set; the eval needs an isolated Codex home")
+    path = Path(codex_home).expanduser()
     if not path.is_dir():
-        raise ReplayError(f"CLAUDE_CONFIG_DIR {path} does not exist")
+        raise ReplayError(f"CODEX_HOME {path} does not exist")
     resolved = path.resolve()
-    if resolved == (Path.home() / ".claude").resolve():
-        raise ReplayError("CLAUDE_CONFIG_DIR must not be ~/.claude (global CLAUDE.md would leak)")
-    if (resolved / "CLAUDE.md").exists():
-        raise ReplayError(f"CLAUDE_CONFIG_DIR {resolved} contains a CLAUDE.md")
+    if resolved == (Path.home() / ".codex").resolve():
+        raise ReplayError("CODEX_HOME must not be ~/.codex (global AGENTS.md would leak)")
+    if (resolved / "AGENTS.md").exists():
+        raise ReplayError(f"CODEX_HOME {resolved} contains an AGENTS.md")
+    if not (resolved / "auth.json").is_file():
+        raise ReplayError(f"CODEX_HOME {resolved} holds no login; run `codex login` with it set")
 
 
 def open_ro(path: str | Path) -> sqlite3.Connection:
@@ -313,7 +312,7 @@ def parse_judge_json(text: str) -> list[dict]:
 
 
 class _Pacer:
-    """Sleep between Claude calls, but not before the first one."""
+    """Sleep between model calls, but not before the first one."""
 
     def __init__(self, seconds: float) -> None:
         self.seconds = seconds
@@ -338,7 +337,7 @@ def run_sample(
     args: argparse.Namespace,
     pacer: _Pacer,
 ) -> bool:
-    """Run one sample; False when its Claude call or post-processing failed."""
+    """Run one sample; False when its model call or post-processing failed."""
     d_dir = out / str(plan.digest_id)
     stem = f"{arm}-s{sample}"
     raw_path = d_dir / f"{stem}.raw.md"
@@ -352,7 +351,7 @@ def run_sample(
         pacer.wait()
         started = time.monotonic()
         try:
-            raw = run_claude(plan.prompts[arm], args.model, args.timeout, args.effort)
+            raw = run_codex(plan.prompts[arm], args.model, args.timeout, args.effort)
         except Exception as exc:
             _fail(err_path, exc)
             print(f"{label} {time.monotonic() - started:.0f}s error", flush=True)
@@ -365,7 +364,7 @@ def run_sample(
             shipped, arcs = postprocess(raw, arm, {i.url for i in plan.items})
         except sm.SummarizeError as exc:
             # A usage-limit notice can arrive as exit-0 text that fails
-            # validation. Move it aside so a rerun calls Claude again instead
+            # validation. Move it aside so a rerun calls the model again instead
             # of skipping on "raw exists"; the rejected text stays for review.
             raw_path.replace(d_dir / f"{stem}.rejected.md")
             _fail(err_path, exc)
@@ -394,7 +393,7 @@ def judge_sample(
     started = time.monotonic()
     err_path = d_dir / f"{stem}.judge.error.txt"
     try:
-        reply = run_claude(
+        reply = run_codex(
             build_judge_prompt(plan.judge_priors, shipped), args.judge_model, args.timeout, "low"
         )
         entries = parse_judge_json(reply)
@@ -409,7 +408,7 @@ def judge_sample(
 
 def cmd_run(args: argparse.Namespace) -> int:
     out = check_out_dir(Path(args.out))
-    check_claude_env()
+    check_codex_env()
     arms = [a for a in args.arms.split(",") if a]
     if not arms or any(a not in ARMS for a in arms):
         raise ReplayError(f"--arms must be a comma list drawn from {ARMS}")
@@ -833,18 +832,18 @@ def cmd_score(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    run = sub.add_parser("run", help="call Claude for each digest/arm/sample")
+    run = sub.add_parser("run", help="call the model for each digest/arm/sample")
     run.add_argument("--db", required=True, help="READ-ONLY COPY of the production SQLite")
     run.add_argument("--out", required=True, help="output dir, must be outside the repository")
     run.add_argument("--digests", required=True, help="comma-separated window digest ids")
     run.add_argument("--samples", type=int, default=2)
     run.add_argument("--old-ref", default="origin/main")
-    run.add_argument("--model", default="claude-opus-5-5")
+    run.add_argument("--model", default="gpt-6.2-sol")
     run.add_argument("--effort", default="high")
     run.add_argument("--timeout", type=int, default=600)
     run.add_argument("--pace-seconds", type=float, default=90)
     run.add_argument("--arms", default="old,new")
-    run.add_argument("--judge-model", default="claude-haiku-5-5")
+    run.add_argument("--judge-model", default="gpt-6.1-terra")
     run.set_defaults(func=cmd_run)
     score = sub.add_parser("score", help="deterministic metrics + report from saved files")
     score.add_argument("--db", required=True)

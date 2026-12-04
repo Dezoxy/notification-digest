@@ -12,7 +12,7 @@ __pycache__
 .ruff_cache
 .DS_Store
 
-# local dev container state: Claude OAuth credentials + private digest archives
+# local dev container state: model CLI credentials + private digest archives
 local-data/
 
 # session cookie jars (x-cookies.json etc.) — never in the build context

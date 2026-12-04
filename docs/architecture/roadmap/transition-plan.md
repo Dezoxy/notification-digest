@@ -14,11 +14,15 @@ individually optional closeout items, not a phased plan.
 | 2 | Owner decides whether to flip `VERIFY_DAILY_ENABLED`'s in-repo default to `true` | `config.py`'s default matches what actually runs in production | [TD-005](../risks/technical-debt.md) (partially — `CONTEXT_ENABLED` has the identical gap but is not tracked as a separate pending decision in PLAN.md) | — | Open, owner-gated (PLAN.md §11.4) |
 | 3 | Decide whether repeat-story sections adopt the four-part structure rider | Either the richer structure ships, or the entry is dropped — PLAN.md treats both as acceptable outcomes | — | — | Optional (PLAN.md §11.3) |
 | 4 | Build site-side status chips rendering the verification pass's corroboration output | A reader sees per-story corroboration status on the site itself, not only in the brief's prose | — | §11.4 shipping (already done) | Not started, unscheduled (PLAN.md §11.4) |
-| 5 | Move the digest from the homelab VM to Azure Container Apps jobs, and the summarizer fallback from OpenRouter to the Claude API ([ADR 0007](../decisions/0007-run-digest-as-azure-jobs.md), [ADR 0009](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md)) | Production runs as nine scheduled Azure jobs with Blob-leased SQLite state; the VM no longer runs the digest | — | — | **Done 2026-10-08** (hosting; VM timers drained and stopped, Azure schedules enabled). Fallback on the Claude API in place; first real fallback pending (row 7) |
+| 5 | Move the digest from the homelab VM to Azure Container Apps jobs, and the summarizer fallback from OpenRouter to the Claude API ([ADR 0007](../decisions/0007-run-digest-as-azure-jobs.md), [ADR 0009](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md)) | Production runs as nine scheduled Azure jobs with Blob-leased SQLite state; the VM no longer runs the digest | — | — | **Done 2026-10-08** (hosting; VM timers drained and stopped, Azure schedules enabled). The Claude API fallback was in place until [ADR 0017](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md) removed it (row 7) |
 | 6 | Rehearse a restore from the separate backup storage account into a fresh state namespace | The restore procedure is proven, not just written, and recovery objectives can start to be measured | — | Row 5 | Open. A pilot acceptance criterion in the [runbook](../../azure-migration.md#independent-daily-backup-account) |
-| 7 | Observe a real Claude API fallback serving a digest | The fallback is seen working on a real failure, not only in the smoke test the released image passed on 2026-10-09 | — | Row 5 | Open ([ADR 0009](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md)) |
-| 8 | Remove the unwired `digest/openrouter.py` | No dead provider code remains | — | Row 7 | Open; waits for the first real fallback |
+| 7 | Observe a real Claude API fallback serving a digest | The fallback is seen working on a real failure, not only in the smoke test the released image passed on 2026-10-09 | [RISK-011](../risks/architecture-risks.md) | Row 5 | **Overtaken 2026-12-03** by [ADR 0017](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md): the fallback is removed, so there is nothing to observe |
+| 8 | Remove the unwired `digest/openrouter.py` | No dead provider code remains | — | — | Open; no longer waits on a fallback (ADR 0017) |
 | 9 | Merge the homelab repository's pull request removing the digest role | Nothing in the homelab repository can still deploy or back up the digest | — | Row 5 | Open, in the other repository |
+| 10 | Apply the Codex change by hand (the release guard refuses it), seed the login, and summarize one scheduled digest with Codex on the Azure jobs | The design of [ADR 0017](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md) is observed on the real stack, not only locally | [RISK-017](../risks/architecture-risks.md) (in part) | Row 5 | Open. Runbook: [Codex login](../../azure-migration.md#codex-login) |
+| 11 | Record the Key Vault login round trip against the real vault, and that a refreshed login was stored | The restore and store-back under the state lease is proven, not only tested with a fake vault | [RISK-017](../risks/architecture-risks.md) | Row 10 | Open |
+| 12 | Observe a real refusal and a real usage limit from the CLI, and correct the patterns that classify them | The failure reasons and the translation retry work on the real wording | [RISK-018](../risks/architecture-risks.md) | Row 10 | Open |
+| 13 | Compare Codex output quality with the Claude digests (`scripts/replay_digest_prompts.py`) | The owner knows whether the digests got better or worse | — | Row 10 | Open |
 
 ### What this plan deliberately does not include
 
@@ -30,9 +34,11 @@ individually optional closeout items, not a phased plan.
   evidence (PLAN.md §9, decision 6), not deferred; reopening it needs new
   evidence, not an implementation step.
 - **No further infrastructure change** — a second region, a staging tier, a
-  hard spend cap, a return of execution to the VM. None is planned, so none
+  hard spend cap, a fallback provider for summarization, a return of
+  execution to the VM. None is planned, so none
   appears here ([target-state.md](target-state.md)). Rows 6 to 9 close out the
-  move that row 5 records as done; they do not extend it.
+  move that row 5 records as done; they do not extend it. Rows 10 to 13 are the
+  open checks of the move to Codex.
 
 ### Review
 

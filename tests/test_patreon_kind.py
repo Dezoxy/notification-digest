@@ -1,6 +1,6 @@
 """Tests for the Patreon kind: prompt construction and Telegram rendering.
 
-No Claude CLI and no network. `run_claude` is mocked at the boundary
+No Claude CLI and no network. `run_codex` is mocked at the boundary
 digest/patreon.py imports it from, and `_send_message` at the boundary
 digest/publish.py posts through -- mirroring how CLAUDE.md requires the
 collector and emailer boundaries to be mocked.
@@ -75,13 +75,13 @@ class TestBuildPrompt:
 
 class TestSummarizePost:
     def test_returns_the_model_output(self, monkeypatch):
-        monkeypatch.setattr(patreon_kind, "run_claude", lambda *a, **k: GOOD_OUTPUT)
+        monkeypatch.setattr(patreon_kind, "run_codex", lambda *a, **k: GOOD_OUTPUT)
         assert patreon_kind.summarize_post(POST, "claude-sonnet-5", 300) == GOOD_OUTPUT
 
     def test_output_without_a_heading_raises(self, monkeypatch):
         # A refusal or stray apology must not become a digest row: with no
         # row, the item keeps digest_id NULL and the next run retries.
-        monkeypatch.setattr(patreon_kind, "run_claude", lambda *a, **k: "Sajnálom, nem tudok.")
+        monkeypatch.setattr(patreon_kind, "run_codex", lambda *a, **k: "Sajnálom, nem tudok.")
         with pytest.raises(SummarizeError):
             patreon_kind.summarize_post(POST, "claude-sonnet-5", 300)
 
@@ -92,7 +92,7 @@ class TestSummarizePost:
             seen["effort"] = effort
             return GOOD_OUTPUT
 
-        monkeypatch.setattr(patreon_kind, "run_claude", fake)
+        monkeypatch.setattr(patreon_kind, "run_codex", fake)
         patreon_kind.summarize_post(POST, "claude-sonnet-5", 300)
         assert seen["effort"] == patreon_kind._PATREON_EFFORT
 

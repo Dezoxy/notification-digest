@@ -1,9 +1,9 @@
-"""Builds the per-post Patreon prompt and invokes the Claude CLI.
+"""Builds the per-post Patreon prompt and invokes the Codex CLI.
 
 A sibling of digest/daily.py and digest/translate.py, kept as its own module
 for the same reason those are: a distinct feature with its own prompt
 contract (prompts/patreon.md) and its own input shape. It reuses
-digest/summarize.py's `run_claude` and `validate_output` rather than
+digest/summarize.py's `run_codex` and `validate_output` rather than
 re-implementing them -- the output is still "briefing markdown that must
 have a real `## ` heading", the same structural contract every other kind
 satisfies.
@@ -20,7 +20,7 @@ per-run 429 circuit breaker, both written after the 2026-08-06 flood.
 
 NO TRANSLATION PASS. The source is already Hungarian, so this prompt
 produces Hungarian directly. Routing it through the English summarizer and
-then digest/translate.py would cost two Claude calls and a lossy round trip
+then digest/translate.py would cost two model calls and a lossy round trip
 to arrive back where the source started. `prompts/translate-hu.md` exists
 for briefings written in English about English-language material; it is not
 the right tool for a Hungarian post.
@@ -33,15 +33,13 @@ so its failure must propagate and fail the run.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from pathlib import Path
 
 from digest.state import Item
 from digest.summarize import (
-    FallbackLeg,
     SummarizeError,
-    run_claude,
-    run_with_fallbacks,
+    run_codex,
+    run_model,
     validate_output,
 )
 
@@ -50,7 +48,7 @@ _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "patreon.md"
 # Summarizing one already-written post is closer to translate.py's mechanical
 # rewrite than to daily.py's editorial synthesis across a day of briefings --
 # there is no cross-source judgment to make, just one document to compress.
-# Fixed here rather than threaded from Config.claude_effort for that reason:
+# Fixed here rather than threaded from Config.codex_effort for that reason:
 # raising the window digest's effort should not silently raise the cost of
 # every Patreon post, of which there is roughly one a day.
 _PATREON_EFFORT = "medium"
@@ -77,7 +75,7 @@ def build_prompt(item: Item) -> str:
     Both substitutions are positional string replacements into a template
     read from disk, matching how daily.py/translate.py render theirs. The
     post text is untrusted -- the prompt's own security section is what
-    handles that, and `run_claude` disables every tool as defence in depth.
+    handles that, and `run_codex` disables every tool as defence in depth.
     """
     template = _PROMPT_PATH.read_text(encoding="utf-8")
     title, _, body = item.text.partition("\n\n")
@@ -90,8 +88,6 @@ def summarize_post(
     item: Item,
     model: str,
     timeout_seconds: int,
-    fallbacks: Sequence[FallbackLeg] = (),
-    fallback_budget_seconds: int = 180,
 ) -> str:
     """Summarize one Patreon post into Hungarian briefing markdown.
 
@@ -102,21 +98,9 @@ def summarize_post(
     reports it unknown and the next hourly run simply tries again. That
     self-healing property is the whole reason `known_source_ids` keys on
     the digest link rather than on mere row presence.
-
-    `fallbacks` (default `()`, matching every existing direct call and
-    test) is this post's own Claude API fallback chain -- see
-    digest/summarize.py's `run_with_fallbacks` for the full mechanics, and
-    `fallback_budget_seconds` (default 180) the SHARED wall-clock budget
-    every leg of that chain draws from together. digest/main.py's
-    `_deliver_one_post` passes `cfg.fallback_timeout_seconds` and the
-    editorial-tier chain built by its own `_fallback_legs` helper -- a
-    post's summary is this feature's own deliverable (see this module's own
-    docstring), the same reasoning that puts it on the editorial tier
-    alongside `summarize`/`summarize_daily`/`summarize_weekly`/
-    `summarize_positions` rather than the lighter translate/context tier.
     """
     prompt = build_prompt(item)
-    # `run_with_fallbacks` now also returns a `ModelRun` reporting which
+    # `run_model` now also returns a `ModelRun` reporting which
     # model/effort actually served -- discarded here, not threaded through
     # `summarize_post`'s own return: a Patreon digest is Telegram-only
     # (`_PATREON_HIDDEN_CHANNELS`, digest/main.py), never published to the
@@ -124,11 +108,8 @@ def summarize_post(
     # `_deliver`/`run_daily`/`run_weekly` are the only callers that persist
     # it via `create_digest`'s `provenance` column) -- there is nowhere for
     # this kind's provenance to go.
-    output, _model_run = run_with_fallbacks(
-        primary=lambda: run_claude(prompt, model, timeout_seconds, effort=_PATREON_EFFORT),
-        fallbacks=fallbacks,
-        prompt=prompt,
-        budget_seconds=fallback_budget_seconds,
+    output, _model_run = run_model(
+        primary=lambda: run_codex(prompt, model, timeout_seconds, effort=_PATREON_EFFORT),
         primary_model=model,
         primary_effort=_PATREON_EFFORT,
         validate=validate_output,

@@ -1,6 +1,6 @@
 import pytest
 
-from digest.config import Config, ConfigError
+from digest.config import CloudConfig, Config, ConfigError
 
 _REQUIRED_ENV = {
     "TG_API_ID": "12345",
@@ -21,49 +21,49 @@ def _set_base_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(key, value)
 
 
-# --- CLAUDE_TIMEOUT_SECONDS (P2 fix: reject non-positive values) ---
+# --- CODEX_TIMEOUT_SECONDS (P2 fix: reject non-positive values) ---
 
 
-def test_claude_timeout_seconds_zero_raises_config_error(monkeypatch):
+def test_codex_timeout_seconds_zero_raises_config_error(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("CLAUDE_TIMEOUT_SECONDS", "0")
+    monkeypatch.setenv("CODEX_TIMEOUT_SECONDS", "0")
 
-    with pytest.raises(ConfigError, match="CLAUDE_TIMEOUT_SECONDS must be a positive integer"):
+    with pytest.raises(ConfigError, match="CODEX_TIMEOUT_SECONDS must be a positive integer"):
         Config.from_env()
 
 
-def test_claude_timeout_seconds_negative_raises_config_error(monkeypatch):
+def test_codex_timeout_seconds_negative_raises_config_error(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("CLAUDE_TIMEOUT_SECONDS", "-5")
+    monkeypatch.setenv("CODEX_TIMEOUT_SECONDS", "-5")
 
-    with pytest.raises(ConfigError, match="CLAUDE_TIMEOUT_SECONDS must be a positive integer"):
+    with pytest.raises(ConfigError, match="CODEX_TIMEOUT_SECONDS must be a positive integer"):
         Config.from_env()
 
 
-def test_claude_timeout_seconds_non_integer_raises_config_error(monkeypatch):
+def test_codex_timeout_seconds_non_integer_raises_config_error(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("CLAUDE_TIMEOUT_SECONDS", "not-a-number")
+    monkeypatch.setenv("CODEX_TIMEOUT_SECONDS", "not-a-number")
 
-    with pytest.raises(ConfigError, match="CLAUDE_TIMEOUT_SECONDS must be a positive integer"):
+    with pytest.raises(ConfigError, match="CODEX_TIMEOUT_SECONDS must be a positive integer"):
         Config.from_env()
 
 
-def test_claude_timeout_seconds_valid_positive_value_is_used(monkeypatch):
+def test_codex_timeout_seconds_valid_positive_value_is_used(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("CLAUDE_TIMEOUT_SECONDS", "120")
+    monkeypatch.setenv("CODEX_TIMEOUT_SECONDS", "120")
 
     config = Config.from_env()
 
-    assert config.claude_timeout_seconds == 120
+    assert config.codex_timeout_seconds == 120
 
 
-def test_claude_timeout_seconds_unset_falls_back_to_default(monkeypatch):
+def test_codex_timeout_seconds_unset_falls_back_to_default(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.delenv("CLAUDE_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("CODEX_TIMEOUT_SECONDS", raising=False)
 
     config = Config.from_env()
 
-    assert config.claude_timeout_seconds == 300
+    assert config.codex_timeout_seconds == 300
 
 
 # --- SMTP_PORT (same non-positive-int guard, trivially consistent to add) ---
@@ -174,33 +174,33 @@ def test_legacy_secrets_excluded_from_repr(monkeypatch):
     assert "super-secret-x-cookies" not in text
 
 
-# --- CLAUDE_EFFORT ---
+# --- CODEX_EFFORT ---
 
 
-def test_claude_effort_unset_falls_back_to_high(monkeypatch):
+def test_codex_effort_unset_falls_back_to_high(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.delenv("CLAUDE_EFFORT", raising=False)
+    monkeypatch.delenv("CODEX_EFFORT", raising=False)
 
     config = Config.from_env()
 
-    assert config.claude_effort == "high"
+    assert config.codex_effort == "high"
 
 
 @pytest.mark.parametrize("value", ["low", "medium", "high", "xhigh", "max"])
-def test_claude_effort_valid_values_round_trip(monkeypatch, value):
+def test_codex_effort_valid_values_round_trip(monkeypatch, value):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("CLAUDE_EFFORT", value)
+    monkeypatch.setenv("CODEX_EFFORT", value)
 
     config = Config.from_env()
 
-    assert config.claude_effort == value
+    assert config.codex_effort == value
 
 
-def test_claude_effort_invalid_value_raises_config_error(monkeypatch):
+def test_codex_effort_invalid_value_raises_config_error(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("CLAUDE_EFFORT", "ultra")
+    monkeypatch.setenv("CODEX_EFFORT", "ultra")
 
-    with pytest.raises(ConfigError, match="CLAUDE_EFFORT must be one of"):
+    with pytest.raises(ConfigError, match="CODEX_EFFORT must be one of"):
         Config.from_env()
 
 
@@ -263,7 +263,7 @@ def test_digest_from_name_embedded_control_character_raises_config_error(monkeyp
 
 
 def test_digest_from_name_error_does_not_echo_the_offending_value(monkeypatch):
-    # Unlike CLAUDE_EFFORT's ConfigError, the raw value (which may contain
+    # Unlike CODEX_EFFORT's ConfigError, the raw value (which may contain
     # control characters) must never be echoed back into the error message.
     _set_base_env(monkeypatch)
     monkeypatch.setenv("DIGEST_FROM_NAME", "Digest\r\nX-Injected: evil")
@@ -851,51 +851,51 @@ def test_translate_hu_enabled_true_is_parsed(monkeypatch):
     assert config.translate_hu_enabled is True
 
 
-def test_translate_model_defaults_to_pinned_sonnet_5(monkeypatch):
+def test_translate_model_defaults_to_gpt_6_1_terra(monkeypatch):
     _set_base_env(monkeypatch)
     monkeypatch.delenv("TRANSLATE_MODEL", raising=False)
 
     config = Config.from_env()
 
-    assert config.translate_model == "claude-sonnet-5-5"
+    assert config.translate_model == "gpt-6.1-terra"
 
 
-def test_anthropic_model_defaults_to_pinned_opus_5_5(monkeypatch):
+def test_codex_model_defaults_to_gpt_6_2_sol(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    monkeypatch.delenv("CODEX_MODEL", raising=False)
     monkeypatch.delenv("VERIFY_DAILY_MODEL", raising=False)
 
     config = Config.from_env()
 
-    assert config.anthropic_model == "claude-opus-5-5"
-    assert config.verify_daily_model == "claude-opus-5-5"
+    assert config.codex_model == "gpt-6.2-sol"
+    assert config.verify_daily_model == "gpt-6.2-sol"
 
 
 def test_translate_model_override_is_used(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("TRANSLATE_MODEL", "claude-haiku-5")
+    monkeypatch.setenv("TRANSLATE_MODEL", "gpt-6-luna")
 
     config = Config.from_env()
 
-    assert config.translate_model == "claude-haiku-5"
+    assert config.translate_model == "gpt-6-luna"
 
 
-def test_translate_model_fallback_defaults_to_claude_sonnet_4_6(monkeypatch):
+def test_translate_model_fallback_defaults_to_the_main_model(monkeypatch):
     _set_base_env(monkeypatch)
     monkeypatch.delenv("TRANSLATE_MODEL_FALLBACK", raising=False)
 
     config = Config.from_env()
 
-    assert config.translate_model_fallback == "claude-sonnet-4-6"
+    assert config.translate_model_fallback == "gpt-6.2-sol"
 
 
 def test_translate_model_fallback_override_is_used(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("TRANSLATE_MODEL_FALLBACK", "claude-haiku-5")
+    monkeypatch.setenv("TRANSLATE_MODEL_FALLBACK", "gpt-6-luna")
 
     config = Config.from_env()
 
-    assert config.translate_model_fallback == "claude-haiku-5"
+    assert config.translate_model_fallback == "gpt-6-luna"
 
 
 def test_translate_model_fallback_empty_string_disables_it(monkeypatch):
@@ -964,24 +964,24 @@ def test_translate_timeout_seconds_override_is_used(monkeypatch):
     assert config.translate_timeout_seconds == 120
 
 
-def test_translate_timeout_is_independent_of_claude_timeout(monkeypatch):
+def test_translate_timeout_is_independent_of_codex_timeout(monkeypatch):
     """The whole point of the knob: translation must NOT inherit the summarizer's budget.
 
     translate_digest can call the model twice (primary, then
     translate_model_fallback on a safeguards refusal), each at the full
-    timeout. While it reused claude_timeout_seconds, raising the summarizer
+    timeout. While it reused codex_timeout_seconds, raising the summarizer
     budget silently doubled the daily run's translation worst case too --
     which is what pushed digest-daily.service past its systemd
     TimeoutStartSec. Setting them to different values here fails if anyone
     re-couples them.
     """
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("CLAUDE_TIMEOUT_SECONDS", "600")
+    monkeypatch.setenv("CODEX_TIMEOUT_SECONDS", "600")
     monkeypatch.setenv("TRANSLATE_TIMEOUT_SECONDS", "300")
 
     config = Config.from_env()
 
-    assert config.claude_timeout_seconds == 600
+    assert config.codex_timeout_seconds == 600
     assert config.translate_timeout_seconds == 300
 
 
@@ -1021,29 +1021,29 @@ def test_verify_daily_max_web_ops_out_of_range_raises_config_error(monkeypatch):
         Config.from_env()
 
 
-def test_verify_daily_model_defaults_to_anthropic_model(monkeypatch):
+def test_verify_daily_model_defaults_to_codex_model(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-custom-9")
+    monkeypatch.setenv("CODEX_MODEL", "gpt-custom-9")
     monkeypatch.delenv("VERIFY_DAILY_MODEL", raising=False)
 
     config = Config.from_env()
 
-    assert config.verify_daily_model == "claude-custom-9"
+    assert config.verify_daily_model == "gpt-custom-9"
 
 
 def test_verify_daily_model_override_is_used(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-opus-5")
-    monkeypatch.setenv("VERIFY_DAILY_MODEL", "claude-sonnet-5")
+    monkeypatch.setenv("CODEX_MODEL", "gpt-6.2-astra")
+    monkeypatch.setenv("VERIFY_DAILY_MODEL", "gpt-6.1-sol")
 
     config = Config.from_env()
 
-    assert config.verify_daily_model == "claude-sonnet-5"
+    assert config.verify_daily_model == "gpt-6.1-sol"
 
 
-def test_verify_daily_effort_defaults_to_claude_effort(monkeypatch):
+def test_verify_daily_effort_defaults_to_codex_effort(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("CLAUDE_EFFORT", "xhigh")
+    monkeypatch.setenv("CODEX_EFFORT", "xhigh")
     monkeypatch.delenv("VERIFY_DAILY_EFFORT", raising=False)
 
     config = Config.from_env()
@@ -1053,7 +1053,7 @@ def test_verify_daily_effort_defaults_to_claude_effort(monkeypatch):
 
 def test_verify_daily_effort_override_is_used(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.setenv("CLAUDE_EFFORT", "high")
+    monkeypatch.setenv("CODEX_EFFORT", "high")
     monkeypatch.setenv("VERIFY_DAILY_EFFORT", "max")
 
     config = Config.from_env()
@@ -1168,236 +1168,136 @@ def test_telegram_patreon_thread_id_is_parsed(monkeypatch):
     assert Config.from_env().telegram_patreon_thread_id == 317
 
 
-# --- Claude API fallback chain (ANTHROPIC_* federation, FALLBACK_*MODELS) ---
-
-_FEDERATION_UUID = "11111111-2222-3333-4444-555555555555"
-_FEDERATION_TENANT = "99999999-8888-7777-6666-555555555555"
-_FEDERATION_ENV = {
-    "ANTHROPIC_FEDERATION_RULE_ID": "fdrl_0123abcDEF",
-    "ANTHROPIC_ORGANIZATION_ID": _FEDERATION_UUID,
-    "ANTHROPIC_SERVICE_ACCOUNT_ID": "svac_0123abcDEF",
-    "ANTHROPIC_FEDERATION_AUDIENCE": f"api://{_FEDERATION_UUID}",
-    "ANTHROPIC_FEDERATION_TENANT_ID": _FEDERATION_TENANT,
-}
-
-
-def _clear_federation_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in (
-        *_FEDERATION_ENV,
-        "ANTHROPIC_WORKSPACE_ID",
-        "DIGEST_CLOUD_IDENTITY_CLIENT_ID",
-    ):
-        monkeypatch.delenv(key, raising=False)
-
-
-def _set_federation_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    _clear_federation_env(monkeypatch)
-    for key, value in _FEDERATION_ENV.items():
-        monkeypatch.setenv(key, value)
-
-
-def test_anthropic_federation_unset_defaults_to_none(monkeypatch):
-    _set_base_env(monkeypatch)
-    _clear_federation_env(monkeypatch)
-
-    assert Config.from_env().anthropic_federation is None
-
-
-def test_anthropic_federation_all_five_set_builds_the_config(monkeypatch):
-    _set_base_env(monkeypatch)
-    _set_federation_env(monkeypatch)
-
-    federation = Config.from_env().anthropic_federation
-
-    assert federation is not None
-    assert federation.rule_id == "fdrl_0123abcDEF"
-    assert federation.organization_id == _FEDERATION_UUID
-    assert federation.service_account_id == "svac_0123abcDEF"
-    assert federation.audience == f"api://{_FEDERATION_UUID}"
-    assert federation.tenant_id == _FEDERATION_TENANT
-    assert federation.workspace_id is None
-    assert federation.identity_client_id is None
-
-
-def test_anthropic_federation_workspace_id_is_optional_and_read(monkeypatch):
-    _set_base_env(monkeypatch)
-    _set_federation_env(monkeypatch)
-    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", "wrkspc_abc123")
-
-    assert Config.from_env().anthropic_federation.workspace_id == "wrkspc_abc123"
-
-
-def test_anthropic_federation_identity_client_id_comes_from_the_cloud_identity(monkeypatch):
-    _set_base_env(monkeypatch)
-    _set_federation_env(monkeypatch)
-    monkeypatch.setenv("DIGEST_CLOUD_IDENTITY_CLIENT_ID", "client-id-from-blob-state")
-
-    assert Config.from_env().anthropic_federation.identity_client_id == "client-id-from-blob-state"
-
-
-@pytest.mark.parametrize("missing", list(_FEDERATION_ENV))
-def test_anthropic_federation_partially_set_names_the_missing_variable(monkeypatch, missing):
-    _set_base_env(monkeypatch)
-    _set_federation_env(monkeypatch)
-    monkeypatch.delenv(missing)
-
-    with pytest.raises(ConfigError) as exc_info:
-        Config.from_env()
-
-    message = str(exc_info.value)
-    assert missing in message
-    for value in _FEDERATION_ENV.values():
-        assert value not in message
-
-
-def test_anthropic_federation_only_one_set_names_the_other_four(monkeypatch):
-    _set_base_env(monkeypatch)
-    _clear_federation_env(monkeypatch)
-    monkeypatch.setenv(
-        "ANTHROPIC_FEDERATION_RULE_ID", _FEDERATION_ENV["ANTHROPIC_FEDERATION_RULE_ID"]
-    )
-
-    with pytest.raises(ConfigError) as exc_info:
-        Config.from_env()
-
-    message = str(exc_info.value)
-    for name in list(_FEDERATION_ENV)[1:]:
-        assert name in message
-    assert _FEDERATION_ENV["ANTHROPIC_FEDERATION_RULE_ID"] not in message
+# --- Codex model ids and the subprocess environment ---
 
 
 @pytest.mark.parametrize(
-    "name, bad_value",
+    "name",
     [
-        ("ANTHROPIC_FEDERATION_RULE_ID", "rule-wrong-prefix-1"),
-        ("ANTHROPIC_ORGANIZATION_ID", "not-a-uuid-zzzz"),
-        ("ANTHROPIC_SERVICE_ACCOUNT_ID", "svac_has spaces"),
-        ("ANTHROPIC_FEDERATION_AUDIENCE", "https://wrong-scheme-1234"),
-        ("ANTHROPIC_FEDERATION_TENANT_ID", "not-a-tenant-zzzz"),
-        ("ANTHROPIC_WORKSPACE_ID", "ws-wrong-prefix-1"),
+        "CODEX_MODEL",
+        "TRANSLATE_MODEL",
+        "TRANSLATE_MODEL_FALLBACK",
+        "VERIFY_DAILY_MODEL",
+        "CONTEXT_MODEL",
     ],
 )
-def test_anthropic_federation_malformed_value_names_the_variable_not_the_value(
-    monkeypatch, name, bad_value
-):
+@pytest.mark.parametrize("value", ["claude-opus-5-5", "sonnet", "anthropic/claude-opus-5-5"])
+def test_model_id_that_is_not_a_codex_id_is_a_startup_error(monkeypatch, name, value):
+    # A Claude id left in the environment would otherwise fail every model call.
     _set_base_env(monkeypatch)
-    _set_federation_env(monkeypatch)
-    monkeypatch.setenv(name, bad_value)
+    monkeypatch.setenv(name, value)
 
-    with pytest.raises(ConfigError) as exc_info:
+    with pytest.raises(ConfigError, match=f"{name} must be a Codex model id") as excinfo:
         Config.from_env()
-
-    message = str(exc_info.value)
-    assert name in message
-    assert bad_value not in message
+    assert value not in str(excinfo.value)
 
 
-def test_fallback_models_unset_falls_back_to_the_owner_default(monkeypatch):
+def test_blank_model_id_means_the_default(monkeypatch):
     _set_base_env(monkeypatch)
-    monkeypatch.delenv("FALLBACK_MODELS", raising=False)
+    monkeypatch.setenv("CODEX_MODEL", "  ")
+    monkeypatch.setenv("CONTEXT_MODEL", "")
 
-    assert Config.from_env().fallback_models == ("claude-opus-5-5", "claude-sonnet-5-5")
+    config = Config.from_env()
 
-
-def test_fallback_models_explicitly_empty_means_no_legs(monkeypatch):
-    _set_base_env(monkeypatch)
-    monkeypatch.setenv("FALLBACK_MODELS", "   ")
-
-    assert Config.from_env().fallback_models == ()
+    assert config.codex_model == "gpt-6.2-sol"
+    assert config.context_model == "gpt-6.2-sol"
 
 
-def test_fallback_models_custom_list_is_parsed_and_stripped(monkeypatch):
-    _set_base_env(monkeypatch)
-    monkeypatch.setenv("FALLBACK_MODELS", " claude-opus-5-5 , claude-sonnet-5-5 ")
+def test_codex_subprocess_env_is_an_allowlist_without_keys_identity_or_secrets(monkeypatch):
+    # No API credential (it would move every digest onto metered billing), no
+    # managed-identity token service (Blob state and the login secret), and
+    # none of the pipeline's own secrets -- see codex_subprocess_env's docstring.
+    from digest.config import codex_subprocess_env
 
-    assert Config.from_env().fallback_models == ("claude-opus-5-5", "claude-sonnet-5-5")
-
-
-def test_fallback_models_old_provider_slash_model_id_is_rejected(monkeypatch):
-    _set_base_env(monkeypatch)
-    monkeypatch.setenv("FALLBACK_MODELS", "openai/gpt-5.6-sol")
-
-    with pytest.raises(ConfigError, match="FALLBACK_MODELS"):
-        Config.from_env()
-
-
-def test_fallback_models_bad_model_id_raises_config_error_naming_the_variable(monkeypatch):
-    _set_base_env(monkeypatch)
-    monkeypatch.setenv("FALLBACK_MODELS", "not-a-valid-model-id")
-
-    with pytest.raises(ConfigError, match="FALLBACK_MODELS"):
-        Config.from_env()
-
-
-def test_fallback_light_models_unset_falls_back_to_the_owner_default(monkeypatch):
-    _set_base_env(monkeypatch)
-    monkeypatch.delenv("FALLBACK_LIGHT_MODELS", raising=False)
-
-    assert Config.from_env().fallback_light_models == ("claude-sonnet-5-5", "claude-haiku-5-5")
-
-
-def test_fallback_light_models_explicitly_empty_means_no_legs(monkeypatch):
-    _set_base_env(monkeypatch)
-    monkeypatch.setenv("FALLBACK_LIGHT_MODELS", "")
-
-    assert Config.from_env().fallback_light_models == ()
-
-
-def test_fallback_light_models_old_provider_slash_model_id_is_rejected(monkeypatch):
-    _set_base_env(monkeypatch)
-    monkeypatch.setenv("FALLBACK_LIGHT_MODELS", "openai/gpt-5.6-sol")
-
-    with pytest.raises(ConfigError, match="FALLBACK_LIGHT_MODELS"):
-        Config.from_env()
-
-
-def test_fallback_light_models_bad_model_id_raises_config_error_naming_the_variable(monkeypatch):
-    _set_base_env(monkeypatch)
-    monkeypatch.setenv("FALLBACK_LIGHT_MODELS", "UPPER/case")
-
-    with pytest.raises(ConfigError, match="FALLBACK_LIGHT_MODELS"):
-        Config.from_env()
-
-
-def test_fallback_timeout_seconds_unset_falls_back_to_180(monkeypatch):
-    _set_base_env(monkeypatch)
-    monkeypatch.delenv("FALLBACK_TIMEOUT_SECONDS", raising=False)
-
-    assert Config.from_env().fallback_timeout_seconds == 180
-
-
-def test_fallback_timeout_seconds_custom_value_is_used(monkeypatch):
-    _set_base_env(monkeypatch)
-    monkeypatch.setenv("FALLBACK_TIMEOUT_SECONDS", "90")
-
-    assert Config.from_env().fallback_timeout_seconds == 90
-
-
-def test_fallback_credentials_not_in_claude_subprocess_env_allowlist(monkeypatch):
-    # The `claude -p` subprocess must see neither the Claude API fallback's
-    # access (federation ids, managed-identity token service) nor any ANTHROPIC_*
-    # credential that would override the subscription token -- see
-    # claude_subprocess_env's own docstring.
-    from digest.config import claude_subprocess_env
-
-    for name in (
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_FEDERATION_RULE_ID",
+    withheld = (
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "CODEX_ACCESS_TOKEN",
+        "OPENAI_BASE_URL",
         "IDENTITY_ENDPOINT",
         "IDENTITY_HEADER",
-    ):
+        "DIGEST_CLOUD_CODEX_AUTH_SECRET_URL",
+        "TG_SESSION",
+        "SMTP_PASSWORD",
+        "USER",
+    )
+    for name in withheld:
         monkeypatch.setenv(name, "not-for-the-subprocess")
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "subscription-token")
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("HOME", "/home/digest")
+    monkeypatch.setenv("CODEX_HOME", "/home/digest/.codex")
 
-    env = claude_subprocess_env()
+    assert codex_subprocess_env() == {
+        "PATH": "/usr/bin",
+        "HOME": "/home/digest",
+        "CODEX_HOME": "/home/digest/.codex",
+    }
 
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "subscription-token"
-    for name in (
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_FEDERATION_RULE_ID",
-        "IDENTITY_ENDPOINT",
-        "IDENTITY_HEADER",
-    ):
-        assert name not in env
+
+def test_codex_subprocess_env_omits_an_unset_codex_home(monkeypatch):
+    from digest.config import codex_subprocess_env
+
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+
+    assert "CODEX_HOME" not in codex_subprocess_env()
+
+
+# --- CloudConfig: the Codex login secret ---
+
+_VAULT_SECRET_URL = "https://digest-vault.vault.azure.net/secrets/digest-codex-auth"
+
+
+def _set_cloud_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DIGEST_CLOUD_ACCOUNT_URL", "https://digeststore.blob.core.windows.net")
+    monkeypatch.setenv("DIGEST_CLOUD_CONTAINER", "digest-state")
+    for name in ("DIGEST_CLOUD_CODEX_AUTH_SECRET_URL", "CODEX_HOME"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_cloud_config_codex_login_is_off_when_unset(monkeypatch):
+    _set_cloud_env(monkeypatch)
+
+    cloud = CloudConfig.from_env()
+
+    assert cloud.codex_auth_secret_url is None
+
+
+def test_cloud_config_reads_the_codex_login_secret_and_home(monkeypatch):
+    _set_cloud_env(monkeypatch)
+    monkeypatch.setenv("DIGEST_CLOUD_CODEX_AUTH_SECRET_URL", _VAULT_SECRET_URL)
+    monkeypatch.setenv("CODEX_HOME", "/home/digest/.codex")
+
+    cloud = CloudConfig.from_env()
+
+    assert cloud.codex_auth_secret_url == _VAULT_SECRET_URL
+    assert cloud.codex_home == "/home/digest/.codex"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://attacker.example/secrets/digest-codex-auth",
+        "http://digest-vault.vault.azure.net/secrets/digest-codex-auth",
+        "https://digest-vault.vault.azure.net/secrets/digest-codex-auth/1a2b",
+        "https://digest-vault.vault.azure.net/keys/digest-codex-auth",
+    ],
+)
+def test_cloud_config_rejects_a_login_url_that_is_not_one_vault_secret(monkeypatch, url):
+    _set_cloud_env(monkeypatch)
+    monkeypatch.setenv("DIGEST_CLOUD_CODEX_AUTH_SECRET_URL", url)
+    monkeypatch.setenv("CODEX_HOME", "/home/digest/.codex")
+
+    with pytest.raises(ConfigError, match="DIGEST_CLOUD_CODEX_AUTH_SECRET_URL") as excinfo:
+        CloudConfig.from_env()
+    assert url not in str(excinfo.value)
+
+
+@pytest.mark.parametrize("codex_home", [None, "relative/codex"])
+def test_cloud_config_login_needs_an_absolute_codex_home(monkeypatch, codex_home):
+    _set_cloud_env(monkeypatch)
+    monkeypatch.setenv("DIGEST_CLOUD_CODEX_AUTH_SECRET_URL", _VAULT_SECRET_URL)
+    if codex_home is not None:
+        monkeypatch.setenv("CODEX_HOME", codex_home)
+
+    with pytest.raises(ConfigError, match="CODEX_HOME must be absolute"):
+        CloudConfig.from_env()

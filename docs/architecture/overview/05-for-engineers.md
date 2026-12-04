@@ -55,11 +55,12 @@ Architecture**, later in this document, for the exact mechanisms.
 
 ### The decisions already made
 
-Sixteen ADRs, each naming its trade-off:
+Seventeen ADRs, each naming its trade-off:
 
 - **ADR 1** pins the X client exactly, trading automation for an audited bump.
 - **ADR 2** falls back across models on refusal, trading a cost cap for uptime.
-  Its OpenRouter provider was replaced by the Claude API in ADR 9.
+  Its OpenRouter provider was replaced by the Claude API in ADR 9, and the
+  whole fallback chain by ADR 17, which has no fallback.
 - **ADR 3** keeps SQLite authoritative; D1 is a disposable copy, unrehearsed.
 - **ADR 4** keeps email live but off, trading upkeep for a zero-config start.
 - **ADR 5** relays one lane verbatim, trading C-04's rule for uncaptioned media.
@@ -70,9 +71,9 @@ Sixteen ADRs, each naming its trade-off:
   disk and lock for provider coupling.
 - **ADR 8** gives the digest its own state storage and Key Vault rather than
   sharing the homelab's.
-- **ADR 9** falls back to the Claude API without any API key, by exchanging
+- **ADR 9** fell back to the Claude API without any API key, by exchanging
   the job's managed-identity token through Microsoft Entra ID and workload
-  identity federation.
+  identity federation. Superseded by ADR 17.
 - **ADR 10** routes Polymarket, which ISPs in Hungary block, through the
   owner's own Cloudflare Worker. Its Reddit part failed on 2026-10-22, when
   Reddit stopped serving logged-in sessions through it, and is superseded by
@@ -103,6 +104,12 @@ Sixteen ADRs, each naming its trade-off:
   (2026-12-04) through three more read-only tools, eight in all. The rows are
   already in D1 and on the HTML site, so there is no schema, runner or secret
   change; the cost is that a leaked token reads every window. Not yet deployed.
+- **ADR 17** (2026-12-03) moves every model call to `codex exec` on the owner's
+  ChatGPT subscription, with the login kept in Key Vault and written back under
+  the state lease. It supersedes ADR 9 and replaces the primary call of ADR 2.
+  There is no fallback provider, trading resilience to a usage limit or an
+  expired login for no stored API key and no metered path. Applied by hand,
+  not yet observed on the Azure jobs.
 
 ### The contracts you do not control
 

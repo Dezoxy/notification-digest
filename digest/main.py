@@ -85,7 +85,6 @@ from digest.state import (
 )
 from digest.summarize import (
     _MAX_PROMPT_BYTES,
-    FallbackLeg,
     ModelRun,
     SummarizeError,
     format_recent_arcs,
@@ -221,7 +220,7 @@ _VERIFY_UNAVAILABLE_BANNER = "⚠ verification unavailable this run\n\n"
 # outage. Adding a source here is the decision to stop paging on it.
 _SUPPLEMENTARY_SOURCES = frozenset({"hackernews"})
 
-# Bounds how many unsummarized items a single Claude call is given. Each
+# Bounds how many unsummarized items a single model call is given. Each
 # allowlisted chat can contribute up to 500 messages per run, and a failed
 # summarize call carries the backlog forward plus new items on top -- with
 # no cap, the prompt for an accumulated backlog can exceed the model's
@@ -247,39 +246,6 @@ _MAX_ITEMS_PER_DIGEST = 250
 # it can actually see, so the pool read must be wide enough to reach past
 # one source's backlog to the items behind it.
 _MAX_ITEMS_FETCH_POOL = 1000
-
-
-def _fallback_legs(cfg: Config, *, light: bool) -> tuple[FallbackLeg, ...]:
-    """Build one call site's Claude API fallback chain, or none if the feature is off.
-
-    `cfg.anthropic_federation` is the master switch (see that field's own
-    comment in digest/config.py): unset (`None`) means every one of this
-    run's model calls gets `fallbacks=()`, which is exactly the default
-    every one of the seven `summarize*`/`translate_digest`/
-    `generate_arc_context` signatures already carries -- so an unconfigured
-    deployment is unaffected by this helper existing at all, byte for byte
-    (digest/summarize.py's `run_with_fallbacks`, point 4 of its own
-    docstring, is what actually guarantees that once the empty tuple
-    arrives there).
-
-    `light` selects which of the two model tiers this particular call site
-    needs: `False` (the default shape callers reach for) returns
-    `cfg.fallback_models`, the EDITORIAL tier every window/daily/weekly/
-    positions/patreon call uses (they all summarize with
-    `cfg.anthropic_model`); `True` returns `cfg.fallback_light_models`, the
-    tier `translate_digest`/`generate_arc_context` use instead (they
-    summarize with `cfg.translate_model`/`cfg.context_model`) -- see those
-    two Config fields' own comments for why the tiers are split rather than
-    sharing one list.
-
-    Every leg shares the one federation config: there is exactly one
-    managed identity and one Claude Console service account for this
-    deployment, never a per-model credential.
-    """
-    if cfg.anthropic_federation is None:
-        return ()
-    models = cfg.fallback_light_models if light else cfg.fallback_models
-    return tuple(FallbackLeg(model=model, federation=cfg.anthropic_federation) for model in models)
 
 
 def _provenance(
@@ -532,12 +498,10 @@ def _deliver(
             items,
             failed_sources,
             recent_coverage,
-            cfg.anthropic_model,
-            cfg.claude_timeout_seconds,
-            cfg.claude_effort,
+            cfg.codex_model,
+            cfg.codex_timeout_seconds,
+            cfg.codex_effort,
             recent_arcs=recent_arcs,
-            fallbacks=_fallback_legs(cfg, light=False),
-            fallback_budget_seconds=cfg.fallback_timeout_seconds,
         )
     except SummarizeError as exc:
         logger.error("summarization failed: %s", exc)
@@ -562,8 +526,6 @@ def _deliver(
             cfg.translate_model,
             cfg.translate_timeout_seconds,
             fallback_model=cfg.translate_model_fallback,
-            fallbacks=_fallback_legs(cfg, light=True),
-            fallback_budget_seconds=cfg.fallback_timeout_seconds,
             effort=cfg.translate_effort,
         )
         if translated is not None:
@@ -625,7 +587,7 @@ def _deliver(
     if not ok:
         cloud_context.report_failure("delivery")
 
-    # One Opus call per run keeps cost and runtime bounded -- do NOT loop
+    # One model call per run keeps cost and runtime bounded -- do NOT loop
     # summarize here even if a remainder is left; the 6-hourly timer is the
     # drain loop that picks up the rest on its next invocation.
     remaining = count_unsummarized_items(conn)
@@ -1037,7 +999,7 @@ def _generate_arc_context_primers(conn: sqlite3.Connection, cfg: Config, now: da
        exactly what this re-derives -- but a skip here costs nothing and a
        raise would risk the whole daily run over one arc's data).
     3. `generate_arc_context` (digest/context.py) does the actual toolless
-       `claude -p` call and never raises -- see its own docstring for the
+       model call and never raises -- see its own docstring for the
        three internally-collapsed reasons a call can return `None`.
 
     ACCEPTED BEHAVIOR on a `None` result (PLAN.md §11.6 rule 4's explicit
@@ -1054,7 +1016,7 @@ def _generate_arc_context_primers(conn: sqlite3.Connection, cfg: Config, now: da
        (which PLAN.md §11.6 fixes as `str | None`) or storing a tombstone
        on EVERY failure reason alike, which would also permanently and
        silently give up on an otherwise-fine arc that simply had one bad
-       `claude -p` call.
+       model call.
     2. This cannot loop forever in the unbounded sense the instruction
        warns about: `get_arc_keys_needing_context`'s own qualification is
        itself bounded by the SAME rolling 7-day recurrence window that made
@@ -1092,8 +1054,6 @@ def _generate_arc_context_primers(conn: sqlite3.Connection, cfg: Config, now: da
             label,
             cfg.context_model,
             cfg.context_timeout_seconds,
-            fallbacks=_fallback_legs(cfg, light=True),
-            fallback_budget_seconds=cfg.fallback_timeout_seconds,
         )
         if context_md is None:
             continue
@@ -1147,7 +1107,7 @@ def run_daily(cfg: Config, *, force: bool = False) -> bool:
        brief already exists within that window. If one does, this run is
        treated as a duplicate fire and skipped as a harmless no-op: logged,
        `run_summary` stamped with `skipped_duplicate: true`, and step 1's
-       `all_ok` returned as-is -- no window digests are read, no `claude -p`
+       `all_ok` returned as-is -- no window digests are read, no `codex exec`
        call is made, no new digest row is created. See
        `_DAILY_DUPLICATE_GUARD_WINDOW`'s own docstring for why 20h (not
        `DAILY_LOOKBACK_WINDOW`'s 24h) is the right threshold, and
@@ -1234,7 +1194,7 @@ def run_daily(cfg: Config, *, force: bool = False) -> bool:
         # Step 2 (see docstring): unless `force`, skip this run as a
         # duplicate no-op when a daily brief already exists within the last
         # _DAILY_DUPLICATE_GUARD_WINDOW. Deliberately BEFORE step 3 reads any
-        # window digests and BEFORE step 5's `claude -p` call -- the whole
+        # window digests and BEFORE step 5's model call -- the whole
         # point is to avoid the expensive work, not just avoid a duplicate
         # digest row.
         if not force:
@@ -1297,11 +1257,9 @@ def run_daily(cfg: Config, *, force: bool = False) -> bool:
             body_md, summarize_run = summarize_daily(
                 rows,
                 allowed_urls,
-                cfg.anthropic_model,
-                cfg.claude_timeout_seconds,
-                cfg.claude_effort,
-                fallbacks=_fallback_legs(cfg, light=False),
-                fallback_budget_seconds=cfg.fallback_timeout_seconds,
+                cfg.codex_model,
+                cfg.codex_timeout_seconds,
+                cfg.codex_effort,
             )
         except SummarizeError as exc:
             logger.error("daily brief summarization failed: %s", exc)
@@ -1319,7 +1277,7 @@ def run_daily(cfg: Config, *, force: bool = False) -> bool:
         # Hungarian translation or at render time, defeating verification
         # within the very run that produced it.
         #
-        # ANY failure (a `VerificationUnavailable` from `run_claude_verify`
+        # ANY failure (a `VerificationUnavailable` from `run_codex_verify`
         # -- CLI failure, timeout, or a transcript-shape surprise -- or a
         # `SummarizeError` from `validate_output` -- the verified text
         # failed the same structural contract every briefing in this
@@ -1364,8 +1322,6 @@ def run_daily(cfg: Config, *, force: bool = False) -> bool:
                 cfg.translate_model,
                 cfg.translate_timeout_seconds,
                 fallback_model=cfg.translate_model_fallback,
-                fallbacks=_fallback_legs(cfg, light=True),
-                fallback_budget_seconds=cfg.fallback_timeout_seconds,
                 effort=cfg.translate_effort,
             )
             if translated is not None:
@@ -1589,11 +1545,9 @@ def run_weekly(cfg: Config) -> bool:
             body_md, summarize_run = summarize_weekly(
                 rows,
                 allowed_urls,
-                cfg.anthropic_model,
-                cfg.claude_timeout_seconds,
-                cfg.claude_effort,
-                fallbacks=_fallback_legs(cfg, light=False),
-                fallback_budget_seconds=cfg.fallback_timeout_seconds,
+                cfg.codex_model,
+                cfg.codex_timeout_seconds,
+                cfg.codex_effort,
             )
         except SummarizeError as exc:
             logger.error("weekly brief summarization failed: %s", exc)
@@ -1612,8 +1566,6 @@ def run_weekly(cfg: Config) -> bool:
                 cfg.translate_model,
                 cfg.translate_timeout_seconds,
                 fallback_model=cfg.translate_model_fallback,
-                fallbacks=_fallback_legs(cfg, light=True),
-                fallback_budget_seconds=cfg.fallback_timeout_seconds,
                 effort=cfg.translate_effort,
             )
             if translated is not None:
@@ -1799,10 +1751,8 @@ def _deliver_one_post(conn, cfg: Config, item, telegram_state) -> bool:
     try:
         body_md = summarize_post(
             item,
-            cfg.anthropic_model,
-            cfg.claude_timeout_seconds,
-            fallbacks=_fallback_legs(cfg, light=False),
-            fallback_budget_seconds=cfg.fallback_timeout_seconds,
+            cfg.codex_model,
+            cfg.codex_timeout_seconds,
         )
     except SummarizeError as exc:
         logger.error("patreon: summarizing post %s failed: %s", item.source_id, exc)
@@ -2049,10 +1999,8 @@ def _positions_cycle(conn: sqlite3.Connection, cfg: Config) -> bool:
         body_md = summarize_positions(
             select_positions_items(items),
             recent_coverage,
-            cfg.anthropic_model,
-            cfg.claude_timeout_seconds,
-            fallbacks=_fallback_legs(cfg, light=False),
-            fallback_budget_seconds=cfg.fallback_timeout_seconds,
+            cfg.codex_model,
+            cfg.codex_timeout_seconds,
         )
     except SummarizeError as exc:
         logger.error("positions: summarization failed: %s", exc)
@@ -2253,7 +2201,7 @@ def run_relay(cfg: Config) -> bool:
     the homelab side (see CLAUDE.md's Deploy note), independent of every
     other run mode's schedule. See digest/relay.py's module docstring for
     why this exists as a separate, non-summarizing pipeline: no `items` or
-    `digests` rows, no Claude call, only the `cursors` table.
+    `digests` rows, no model call, only the `cursors` table.
 
     Disabled-by-config is SUCCESS, not failure, matching `run_patreon` /
     `run_positions`: an owner with an empty RELAY_TG_CHANNELS is not using

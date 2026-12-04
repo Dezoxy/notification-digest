@@ -23,15 +23,20 @@ services:
     env_file: .env
     environment:
       # All persisted state lives under one volume: the SQLite db and the
-      # markdown archive. The Claude CLI's config dir is deliberately NOT
-      # here -- auth is CLAUDE_CODE_OAUTH_TOKEN from .env, and nothing the
-      # CLI writes is worth keeping between runs.
+      # markdown archive. The Codex login lives in its own volume
+      # (digest-codex): the CLI rewrites it when it refreshes its tokens, so
+      # it must persist between runs. Log this container in once with
+      #   docker compose run --rm --entrypoint codex digest login --device-auth
+      # and never copy another machine's login into it.
       STATE_DB_PATH: /data/state.db
       ARCHIVE_DIR: /data/archive
     volumes:
       - digest-data:/data
+      - digest-codex:/home/digest/.codex
 
 volumes:
+  digest-codex:
+    name: digest-codex
   digest-data:
     # Explicit name: without it Compose project-scopes the volume
     # (<project>_digest-data), and the README's `docker run -v digest-data:...`

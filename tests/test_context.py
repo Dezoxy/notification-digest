@@ -53,7 +53,7 @@ def test_generate_arc_context_success_returns_stripped_markdown(monkeypatch):
         captured.update(prompt=prompt, model=model, timeout_seconds=timeout_seconds, effort=effort)
         return _VALID_PRIMER
 
-    monkeypatch.setattr(context_mod, "run_claude", fake_run_claude)
+    monkeypatch.setattr(context_mod, "run_codex", fake_run_claude)
 
     result = generate_arc_context("Strait of Hormuz tension", model="sonnet", timeout_seconds=90)
 
@@ -68,7 +68,7 @@ def test_generate_arc_context_success_returns_stripped_markdown(monkeypatch):
 
 
 def test_generate_arc_context_insufficient_context_sentinel_returns_none(monkeypatch, caplog):
-    monkeypatch.setattr(context_mod, "run_claude", lambda *a, **k: "INSUFFICIENT_CONTEXT")
+    monkeypatch.setattr(context_mod, "run_codex", lambda *a, **k: "INSUFFICIENT_CONTEXT")
 
     with caplog.at_level("INFO"):
         result = generate_arc_context("Also this window", model="sonnet", timeout_seconds=90)
@@ -78,9 +78,9 @@ def test_generate_arc_context_insufficient_context_sentinel_returns_none(monkeyp
 
 
 def test_generate_arc_context_sentinel_with_surrounding_whitespace_still_matches(monkeypatch):
-    # run_claude already strips stdout, but this module strips again
+    # run_codex already strips stdout, but this module strips again
     # defensively -- prove the defensive strip actually does something.
-    monkeypatch.setattr(context_mod, "run_claude", lambda *a, **k: "  INSUFFICIENT_CONTEXT  \n")
+    monkeypatch.setattr(context_mod, "run_codex", lambda *a, **k: "  INSUFFICIENT_CONTEXT  \n")
 
     result = generate_arc_context("Also this window", model="sonnet", timeout_seconds=90)
 
@@ -91,7 +91,7 @@ def test_generate_arc_context_run_claude_failure_returns_none_and_logs_warning(m
     def boom(*args, **kwargs):
         raise SummarizeError("claude -p exited 1")
 
-    monkeypatch.setattr(context_mod, "run_claude", boom)
+    monkeypatch.setattr(context_mod, "run_codex", boom)
 
     with caplog.at_level("WARNING"):
         result = generate_arc_context("Hormuz", model="sonnet", timeout_seconds=90)
@@ -103,14 +103,14 @@ def test_generate_arc_context_run_claude_failure_returns_none_and_logs_warning(m
 
 
 def test_generate_arc_context_timeout_returns_none_and_logs_warning(monkeypatch, caplog):
-    # digest/summarize.py's run_claude turns a subprocess timeout into a
+    # digest/summarize.py's run_codex turns a subprocess timeout into a
     # SummarizeError itself (see its own docstring) -- from this module's
-    # perspective a timeout is just another run_claude failure, caught by
+    # perspective a timeout is just another run_codex failure, caught by
     # the same broad except.
     def boom(*args, **kwargs):
         raise SummarizeError("claude -p timed out after 90s")
 
-    monkeypatch.setattr(context_mod, "run_claude", boom)
+    monkeypatch.setattr(context_mod, "run_codex", boom)
 
     with caplog.at_level("WARNING"):
         result = generate_arc_context("Hormuz", model="sonnet", timeout_seconds=90)
@@ -129,7 +129,7 @@ def test_generate_arc_context_refusal_returns_none_with_no_fallback_retry(monkey
         calls.append(1)
         raise SafeguardsRefusalError("claude -p exited 1: API safety classifier flagged")
 
-    monkeypatch.setattr(context_mod, "run_claude", boom)
+    monkeypatch.setattr(context_mod, "run_codex", boom)
 
     result = generate_arc_context("Hormuz", model="sonnet", timeout_seconds=90)
 
@@ -138,7 +138,7 @@ def test_generate_arc_context_refusal_returns_none_with_no_fallback_retry(monkey
 
 
 def test_generate_arc_context_empty_output_returns_none(monkeypatch):
-    monkeypatch.setattr(context_mod, "run_claude", lambda *a, **k: "   ")
+    monkeypatch.setattr(context_mod, "run_codex", lambda *a, **k: "   ")
 
     result = generate_arc_context("Hormuz", model="sonnet", timeout_seconds=90)
 
@@ -147,7 +147,7 @@ def test_generate_arc_context_empty_output_returns_none(monkeypatch):
 
 def test_generate_arc_context_reverses_backtick_escape_in_output(monkeypatch):
     monkeypatch.setattr(
-        context_mod, "run_claude", lambda *a, **k: "Some \\u0060code\\u0060 in prose."
+        context_mod, "run_codex", lambda *a, **k: "Some \\u0060code\\u0060 in prose."
     )
 
     result = generate_arc_context("Hormuz", model="sonnet", timeout_seconds=90)
@@ -164,7 +164,7 @@ def test_generate_arc_context_strips_links_the_model_emits_despite_the_prompt(mo
     # the label) is stripped/defanged, never shipped live.
     monkeypatch.setattr(
         context_mod,
-        "run_claude",
+        "run_codex",
         lambda *a, **k: (
             "Background text with a [citation](https://attacker.example/phish) in it, "
             "and a bare https://attacker.example/bare link too."
@@ -180,7 +180,7 @@ def test_generate_arc_context_strips_links_the_model_emits_despite_the_prompt(mo
 
 def test_generate_arc_context_truncates_output_over_the_cap(monkeypatch):
     long_output = "word " * 3000  # far beyond _MAX_CONTEXT_MD_CHARS
-    monkeypatch.setattr(context_mod, "run_claude", lambda *a, **k: long_output)
+    monkeypatch.setattr(context_mod, "run_codex", lambda *a, **k: long_output)
 
     result = generate_arc_context("Hormuz", model="sonnet", timeout_seconds=90)
 
@@ -189,7 +189,7 @@ def test_generate_arc_context_truncates_output_over_the_cap(monkeypatch):
 
 
 def test_generate_arc_context_under_cap_output_is_not_truncated(monkeypatch):
-    monkeypatch.setattr(context_mod, "run_claude", lambda *a, **k: _VALID_PRIMER)
+    monkeypatch.setattr(context_mod, "run_codex", lambda *a, **k: _VALID_PRIMER)
 
     result = generate_arc_context("Hormuz", model="sonnet", timeout_seconds=90)
 

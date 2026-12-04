@@ -14,8 +14,9 @@ FROM python:3.14-slim-bookworm
 # same as it does for FROM lines.
 COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /usr/local/bin/uv
 
-# --- Node.js + Claude Code CLI ---
-# Claude Code 2.1.294 requires Node >=22; bookworm's apt Node 18 is too old.
+# --- Node.js + Codex CLI ---
+# The Codex CLI is an npm package with a Node launcher; bookworm's apt Node 18
+# is older than the pinned toolchain.
 # Copy only Node and its npm modules from the official digest-pinned image.
 # The tag remains discoverable by Renovate; no headers/yarn/build tools ship.
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
@@ -26,9 +27,10 @@ RUN apt-get update \
     && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
-# Owner-approved current CLI; subscription OAuth and editorial settings stay.
-# The measured VM baseline was 2.1.284; the homelab global pin is separate.
-RUN npm install -g @anthropic-ai/claude-code@2.1.334
+# Owner-approved CLI pin, bumped by Renovate. digest/codex_cli.py disables
+# CLI features by name and an unknown name fails every call, so CI checks those
+# names against this version (.github/workflows/azure-application.yml).
+RUN npm install -g @openai/codex@0.172.0
 
 WORKDIR /app
 
@@ -53,22 +55,18 @@ COPY prompts/ ./prompts/
 
 # Non-root runtime user.
 RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin digest \
-    && mkdir -p /data \
-    && chown -R digest:digest /app /data
+    && mkdir -p /data /home/digest/.codex \
+    && chmod 700 /home/digest/.codex \
+    && chown -R digest:digest /app /data /home/digest/.codex
 USER digest
 
 ENV PATH="/app/.venv/bin:${PATH}"
-# USER is set explicitly because digest/config.py's claude_subprocess_env()
-# passes it through to the `claude -p` subprocess — required by the CLI's
-# auth flow per that function's docstring.
-ENV USER=digest
-# CLAUDE_CONFIG_DIR is deliberately NOT set here. Auth is a long-lived
-# CLAUDE_CODE_OAUTH_TOKEN supplied at runtime, so the CLI's config dir holds
-# nothing worth persisting. Baking a default made it worse than useless: an
-# env_file can only OVERRIDE an image ENV, never unset one, so a deployment
-# that wanted an ephemeral dir could not simply omit the variable -- it had
-# to know this default existed in order to override it. Callers that want a
-# specific location set CLAUDE_CONFIG_DIR themselves.
+# The Codex login is never baked in. /home/digest/.codex is the CLI's default
+# home and exists only as a private, writable place for `auth.json`: the Azure
+# jobs restore the login into it from Key Vault (digest/codex_auth.py, with
+# CODEX_HOME set by Terraform), and local dev mounts a volume there
+# (compose.yml). CODEX_HOME is deliberately NOT set here: an env_file can only
+# override an image ENV, never unset one.
 
 # Release version, baked in by .github/workflows/release.yml via
 # --build-arg APP_VERSION (the tag without its "v"); local builds leave it

@@ -2,7 +2,7 @@
 
 A personal notification-digest service. It collects new messages from the
 owner's own Telegram groups and new notifications from the owner's own
-X/Twitter account, summarizes what's new with Claude, and delivers a single
+X/Twitter account, summarizes what's new with the Codex CLI, and delivers a single
 digest every six hours. Delivery is multi-channel: a Telegram TL;DR ping and
 a published news-site entry are the live channels, and email — the original
 and still-implemented channel — is disabled on the owner's deployment.
@@ -25,14 +25,14 @@ issues privately, as described in [SECURITY.md](SECURITY.md).
 ```
 Telegram (Telethon) ─┐                                              ┌─> Telegram TL;DR ping
 X/Twitter (twifork)  │                                              │
-RSS / news feeds     ├─> collectors ─> SQLite state ─> Claude ──────┼─> news site (workers/news-site/)
+RSS / news feeds     ├─> collectors ─> SQLite state ─> Codex ───────┼─> news site (workers/news-site/)
 Polymarket           │                  (items, cursors, summarize  │
 Hacker News         ─┘                    digests, deltas, + trans- ├─> SMTP email (implemented,
                                           arc keys/context)  late   │   disabled on the deployment)
                                                                     └─> markdown archive
 
 Patreon (own collector) ─┐
-Telegram/X/keyword       ├─> own run ─> Claude ─> its own Telegram topic
+Telegram/X/keyword       ├─> own run ─> Codex ─> its own Telegram topic
   position matches ──────┘             (never the site — see below)
 ```
 
@@ -153,41 +153,33 @@ deploy time and must never be committed or logged.
 | `POSITIONS_KEYWORDS` | Free-text terms (min 4 chars) that claim an item from **any** source, so the project's news is pulled out of general channels and feeds too. Keep them distinctive — cashtags and proper names, never a bare `ASI`/`FET`; an over-broad term can make unrelated stories vanish from every channel. |
 | `RELAY_TG_CHANNELS` | Telegram usernames (no `@`) whose new posts the `relay` run mode forwards verbatim into the hub topic via the user session. Requires a numeric `TELEGRAM_NOTIFY_CHAT_ID`. The bot token is optional but recommended: without it the forwards arrive **silently for you**, since Telegram never notifies an account about its own messages. |
 
-**Summarization** — every model call goes to `claude -p` first; if that fails
-for any reason (safeguards refusal, usage limit, timeout, empty output) and the
-Claude API federation below is configured, the same prompt is retried against
-each `FALLBACK_MODELS` entry in order, as a Claude API call billed to prepaid
-API credits (the primary stays on the flat-fee subscription). There is no API
-key: the Azure job's managed identity trades its token with Entra, through a
-federated credential on a dedicated audience app registration, for a
-short-lived app token, then exchanges that at Anthropic (Workload Identity
-Federation) for a short-lived access token, once per fallback call. The
-`claude -p` subprocess never sees that identity or any `ANTHROPIC_*` variable.
-Setup and the smoke test are in the
-[Azure runbook](docs/azure-migration.md#claude-api-fallback-workload-identity-federation).
-`verify.py` is excluded: it is the only call that needs live web tools, which
-no fallback can provide.
-
+**Summarization** — every model call is one `codex exec` call (the OpenAI
+Codex CLI) on the owner's ChatGPT subscription. There is no API key, no
+pay-per-token path and no second provider: a call that fails (usage limit,
+timeout, refusal, empty output) fails that step, the run reports the failure
+and the items wait for the next run. Only the translation pass retries, once,
+on `TRANSLATE_MODEL_FALLBACK` when the model refuses. `codex exec` runs a
+coding agent, so every call is locked down in `digest/codex_cli.py`: read-only
+sandbox, no user config or rules, no shell, and no web access except in
+`verify.py`, the one call that needs it. The login is a file the CLI rewrites;
+the [Azure runbook](docs/azure-migration.md#codex-login) covers how the jobs
+keep it.
 
 | Variable | Description |
 |---|---|
-| `ANTHROPIC_MODEL` | Model for headless summarization (`claude-opus-5-5`). |
-| `CLAUDE_TIMEOUT_SECONDS` | Per summarize call (`300`; the deployment sets 600). |
-| `CLAUDE_EFFORT` | `low`/`medium`/`high`/`xhigh`/`max` (`high`). |
+| `CODEX_MODEL` | Model for the summaries (`gpt-6.2-sol`). Every model setting must be a `gpt-...` id; a leftover `claude-...` id is a startup error. |
+| `CODEX_TIMEOUT_SECONDS` | Per summarize call (`300`; the deployment sets 600). |
+| `CODEX_EFFORT` | `low`/`medium`/`high`/`xhigh`/`max` (`high`). |
+| `CODEX_HOME` | Directory that holds the Codex login, `auth.json` (the CLI's default is `~/.codex`). Azure sets it; never point it at a login another machine or job uses. |
 | `TRANSLATE_HU_ENABLED` | Hungarian translation pass (`false`). |
-| `TRANSLATE_MODEL` / `TRANSLATE_MODEL_FALLBACK` | Primary (`claude-sonnet-5-5`, pinned rather than the `sonnet` alias so the site's "Translated with" line names the model that actually ran) and the model retried on a safeguards refusal (`claude-sonnet-4-6`; empty disables the retry). |
-| `TRANSLATE_EFFORT` | `low`/`medium`/`high`/`xhigh`/`max` (`high`). Independent of `CLAUDE_EFFORT`, which drives the summarizer. |
+| `TRANSLATE_MODEL` / `TRANSLATE_MODEL_FALLBACK` | Primary (`gpt-6.1-terra`) and the model retried on a refusal (`gpt-6.2-sol`; empty disables the retry). |
+| `TRANSLATE_EFFORT` | `low`/`medium`/`high`/`xhigh`/`max` (`high`). Independent of `CODEX_EFFORT`, which drives the summarizer. |
 | `TRANSLATE_TIMEOUT_SECONDS` | Per translate leg (`300`) — **applies to each leg, so the worst case is 2×**. |
 | `VERIFY_DAILY_ENABLED` | Web-verification pass over the daily brief (`false`). |
 | `VERIFY_DAILY_TIMEOUT_SECONDS` / `VERIFY_DAILY_MAX_WEB_OPS` | Its budget (`600`) and its self-policed tool-call guidance (`20`). |
-| `VERIFY_DAILY_MODEL` / `VERIFY_DAILY_EFFORT` | Default to `ANTHROPIC_MODEL` / `CLAUDE_EFFORT`. |
-| `ANTHROPIC_FEDERATION_RULE_ID` / `ANTHROPIC_ORGANIZATION_ID` / `ANTHROPIC_SERVICE_ACCOUNT_ID` / `ANTHROPIC_FEDERATION_AUDIENCE` / `ANTHROPIC_FEDERATION_TENANT_ID` | Enable the Claude API fallback chain (`fdrl_...`, organization UUID, `svac_...`, `api://<APP_ID>`, Entra tenant ID). Identifiers, not secrets. **All five or none**: a partial set is a startup error naming the missing ones; none set = Claude CLI only, exactly as before. |
-| `ANTHROPIC_WORKSPACE_ID` | Optional (`wrkspc_...`) workspace for the exchanged token. The managed identity's client id is the existing `DIGEST_CLOUD_IDENTITY_CLIENT_ID`. |
-| `FALLBACK_MODELS` | Editorial-tier chain, tried in order when the Claude CLI call fails (`claude-opus-5-5,claude-sonnet-5-5`). Entries must be `claude-...` ids. Explicitly empty disables this tier. |
-| `FALLBACK_LIGHT_MODELS` | Same for translation and context primers (`claude-sonnet-5-5,claude-haiku-5-5`). |
-| `FALLBACK_TIMEOUT_SECONDS` | API timeout budget **shared by all fallback models of one call** (`180`), started after the Claude CLI fails. Each attempt receives an equal share of the time remaining across the models still to try; unused time passes forward. Separate from `CLAUDE_TIMEOUT_SECONDS`. Transport/authentication overhead can overrun request timeouts; the outer runtime limit remains the hard stop. |
+| `VERIFY_DAILY_MODEL` / `VERIFY_DAILY_EFFORT` | Default to `CODEX_MODEL` / `CODEX_EFFORT`. |
 | `CONTEXT_ENABLED` | Story-arc context primers, generated after the daily brief ships (`false`). |
-| `CONTEXT_MAX_PER_RUN` / `CONTEXT_MODEL` / `CONTEXT_TIMEOUT_SECONDS` | Primer bounds: calls per daily run (`3`), model (`sonnet`), timeout (`120`). |
+| `CONTEXT_MAX_PER_RUN` / `CONTEXT_MODEL` / `CONTEXT_TIMEOUT_SECONDS` | Primer bounds: calls per daily run (`3`), model (`gpt-6.2-sol`), timeout (`120`). |
 
 **Delivery** — the app refuses to start with every channel disabled.
 
@@ -220,16 +212,17 @@ docker compose build          # build the image locally
 docker compose run --rm digest   # one-shot run (no daemon, no ports)
 ```
 
-The summarizer authenticates with `CLAUDE_CODE_OAUTH_TOKEN` — a long-lived
-token from `claude setup-token`, on the owner's Max subscription, no API key.
-Set it in the environment; without it the first run that collects any items
-fails at summarization with "Not logged in".
+The summarizer authenticates with a ChatGPT subscription login, not an API
+key. Log in once; the login lands in the named volume `digest-codex`:
 
-This replaced a one-time interactive `claude` login persisted in
-`CLAUDE_CONFIG_DIR`. That login could not be kept alive: the session carries
-a hard ceiling roughly 30 days after it is created which refreshing does not
-extend, and at the ceiling the CLI wipes its own credentials file. Nothing is
-persisted for auth any more, so a fresh volume needs no setup step.
+```
+docker compose run --rm --entrypoint codex digest login --device-auth
+```
+
+Without it the first run that collects any items fails at summarization. The
+CLI refreshes the login file itself, so the volume has to persist. Use a login
+of its own here: do not copy `~/.codex/auth.json` from your workstation,
+because whichever copy refreshes first invalidates the other.
 
 Local state (SQLite db, markdown archive) lands in
 the named Docker volume `digest-data`, mounted into the container at
@@ -316,12 +309,10 @@ manual plan/apply. See [the Azure migration runbook](docs/azure-migration.md)
 for subscription authentication, the state handoff and activation history,
 cloud recovery and homelab retirement. Recovery stays within Azure; there is no
 procedure for returning execution to the VM.
-The Claude CLI and the official Node image are pinned in the `Dockerfile`
-(Node by tag and digest; the CLI needs Node >=22) and bumped by Renovate.
-Subscription OAuth, prompts and models stay
-configured as before; when `claude -p` fails, the fallback is the Claude API
-over workload identity federation (no API key, no OpenRouter). The VM baseline
-was 2.1.284.
+The Codex CLI and the official Node image are pinned in the `Dockerfile` (Node
+by tag and digest) and bumped by Renovate. Model calls run on the ChatGPT
+subscription login the jobs keep in Key Vault; there is no API key and no
+fallback provider.
 
 The Worker deploys on its own track and is not part of that chain: a tag
 here ships the Python service only. Deploying the site is `wrangler deploy`

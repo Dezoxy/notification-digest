@@ -118,13 +118,20 @@ failure notification to the owner.
 - **Per-collector failures are not surfaced anywhere except the log lines and
   the delivered digest's own banner.** There is no running count of "how often
   has collector X failed this month."
-- **No business-level metrics** (item volume trends, model cost per run,
-  fallback-chain trigger rate) are tracked or exported anywhere, despite
+- **No business-level metrics** (item volume trends, token
+  usage per run) are tracked or exported anywhere, despite
   [QA-07](../requirements/quality-attributes.md) naming cost as a quality
-  attribute and [RISK-004](../risks/architecture-risks.md) tracking the fallback
-  chain's cost exposure. The monthly budget notifies the owner of Azure spend,
-  not of Claude API spend, so that exposure is still invisible until the owner
-  notices a bill.
+  attribute and [RISK-004](../risks/architecture-risks.md) tracking the
+  summarization exposure. No metered summarization spend exists: the model
+  calls run on a flat-fee subscription ([ADR 17](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md)). The
+  signals are log lines: `codex usage: model=... input_tokens=...
+  output_tokens=...` after each call (the subscription reports no cost),
+  `codex_login event=stored` when a refreshed login was saved, and, when the
+  login cannot be restored or stored, a failure line with
+  `failure_stage=codex_login` (`CodexLoginUnavailable` or
+  `CodexLoginNotStored`). A failed model call is the `summarization` failure
+  and the failure alert. Nothing warns before the subscription's usage limit is
+  reached; the first sign is that failure.
 
 ### Where this fits
 

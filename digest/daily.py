@@ -1,10 +1,10 @@
-"""Builds the daily-brief prompt and invokes the Claude CLI.
+"""Builds the daily-brief prompt and invokes the Codex CLI.
 
 A sibling of digest/summarize.py and digest/translate.py, kept as its own
 module for the same reason translate.py is: this is a distinct feature with
 its own prompt contract (prompts/daily.md) and its own input shape (a day's
 worth of already-summarized WINDOW digests, never raw items -- see
-digest/main.py's `run_daily`). It reuses summarize.py's `run_claude`,
+digest/main.py's `run_daily`). It reuses summarize.py's `run_codex`,
 `validate_output`, and `enforce_link_allowlist` rather than re-implementing
 any of them: the daily brief's output is still "briefing markdown that must
 have a real `## ` heading" and "a markdown document whose links must be
@@ -22,18 +22,17 @@ digest.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from digest.summarize import (
-    FallbackLeg,
     ModelRun,
     enforce_link_allowlist,
     renumber_citations,
-    run_claude,
-    run_with_fallbacks,
+    run_codex,
+    run_model,
     strip_tldr_citations,
     validate_output,
 )
@@ -42,7 +41,7 @@ _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "daily.md"
 
 # The daily brief is editorial work (a second pass of judgment over the day's
 # already-curated briefings, not a mechanical rewrite) -- it runs at the same
-# effort tier as window summarization (Config.claude_effort), never
+# effort tier as window summarization (Config.codex_effort), never
 # translate.py's fixed, cheaper `_TRANSLATE_EFFORT`. `effort` is threaded in
 # from the caller (digest/main.py's `run_daily`) rather than hardcoded here,
 # exactly like digest/summarize.py's `summarize` does.
@@ -166,42 +165,28 @@ def summarize_daily(
     effort: str,
     *,
     now: datetime | None = None,
-    fallbacks: Sequence[FallbackLeg] = (),
-    fallback_budget_seconds: int = 180,
 ) -> tuple[str, ModelRun]:
-    """Build the daily prompt, run it through Claude, validate and repair the contract.
+    """Build the daily prompt, run it through Codex, validate and repair the contract.
 
     Returns `(body_md, model_run)`, NOT a bare string -- `model_run` (a
     `digest.summarize.ModelRun`) reports which model/effort actually
-    produced this brief and whether a fallback leg fired, exactly like
-    `summarize()`'s own fourth return value -- see that function's
-    docstring and `run_with_fallbacks`'s (point 6) for the full shape.
+    produced this brief, exactly like `summarize()`'s own fourth return
+    value -- see `ModelRun`'s docstring for the shape.
     digest/main.py's `run_daily` persists it alongside the digest
     (`create_digest`'s `provenance` column).
-
-    `fallbacks` (default `()`, matching every existing direct call and
-    test) is this daily brief's own Claude API fallback chain -- see
-    digest/summarize.py's `run_with_fallbacks` for the full mechanics, and
-    `fallback_budget_seconds` (default 180) the SHARED wall-clock budget
-    every leg of that chain draws from together. digest/main.py's
-    `run_daily` passes `cfg.fallback_timeout_seconds` and the editorial-tier
-    chain built by its own `_fallback_legs` helper -- the same tier
-    `summarize`/`summarize_weekly`/`summarize_positions`/`summarize_post`
-    all use, since a daily brief is equally editorial work (see this
-    module's own docstring).
 
     Pipeline mirrors digest/summarize.py's `summarize`: build the prompt
     (`build_daily_prompt`, called with `datetime.now(UTC)` -- the daily brief
     is always written "now", unlike a window digest's own `created_at` which
-    is a stored past instant), run it through `claude -p` (`run_claude`, at
-    the caller-supplied `model`/`effort` -- always `cfg.anthropic_model` /
-    `cfg.claude_effort`, the SAME tier window summarization uses, since this
+    is a stored past instant), run it through `codex exec` (`run_codex`, at
+    the caller-supplied `model`/`effort` -- always `cfg.codex_model` /
+    `cfg.codex_effort`, the SAME tier window summarization uses, since this
     is equally editorial work: clustering arcs, weighting significance,
     deciding what to drop), then `validate_output` (at least one real `## `
     heading -- a refusal must not be mistaken for a real brief).
 
     Unlike `digest/translate.py`'s `translate_digest`, this function does
-    NOT catch and soft-fail: `SummarizeError` from either `run_claude` or
+    NOT catch and soft-fail: `SummarizeError` from either `run_codex` or
     `validate_output` propagates straight to the caller. A daily brief is
     the deliverable itself (the reader's once-a-day synthesis), not a
     cosmetic layer on top of an already-delivered English digest the way a
@@ -238,11 +223,8 @@ def summarize_daily(
     # the historical 20:00 being briefed, not the wall-clock moment the
     # backfill happens to run. Live callers omit it.
     prompt = build_daily_prompt(digest_rows, now if now is not None else datetime.now(UTC))
-    output, model_run = run_with_fallbacks(
-        primary=lambda: run_claude(prompt, model, timeout_seconds, effort),
-        fallbacks=fallbacks,
-        prompt=prompt,
-        budget_seconds=fallback_budget_seconds,
+    output, model_run = run_model(
+        primary=lambda: run_codex(prompt, model, timeout_seconds, effort),
         primary_model=model,
         primary_effort=effort,
         validate=validate_output,

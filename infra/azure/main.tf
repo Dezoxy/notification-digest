@@ -21,9 +21,13 @@ locals {
     DIGEST_CLOUD_NAMESPACE          = var.namespace
     DIGEST_CLOUD_DATA_DIR           = "/data"
     DIGEST_CLOUD_IDENTITY_CLIENT_ID = azurerm_user_assigned_identity.runner.client_id
-    STATE_DB_PATH                   = "/data/state.db"
-    ARCHIVE_DIR                     = "/data/archive"
-    X_COOKIES_PATH                  = "/data/x-cookies.json"
+    # The Codex login: restored from this secret into CODEX_HOME while the job
+    # holds the state lease, stored back when the CLI refreshed it.
+    DIGEST_CLOUD_CODEX_AUTH_SECRET_URL = "${azurerm_key_vault.digest.vault_uri}secrets/${var.codex_auth_secret_name}"
+    CODEX_HOME                         = "/home/digest/.codex"
+    STATE_DB_PATH                      = "/data/state.db"
+    ARCHIVE_DIR                        = "/data/archive"
+    X_COOKIES_PATH                     = "/data/x-cookies.json"
     # Checkpoint only changed chunks (ADR 14). Rollback: "bundle"; never roll
     # the image back past the release that reads snapshots while one is retained.
     DIGEST_CLOUD_STATE_FORMAT = "objects"
@@ -110,6 +114,15 @@ resource "azurerm_role_assignment" "state" {
 resource "azurerm_role_assignment" "secrets" {
   scope                = azurerm_key_vault.digest.id
   role_definition_name = "Key Vault Secrets User"
+  principal_id         = azurerm_user_assigned_identity.runner.principal_id
+}
+
+# The runner reads every digest secret (above) and rewrites exactly one: the
+# Codex login, which the CLI refreshes in place (digest/codex_auth.py).
+resource "azurerm_role_assignment" "codex_auth" {
+  count                = var.jobs_enabled ? 1 : 0
+  scope                = "${azurerm_key_vault.digest.id}/secrets/${var.codex_auth_secret_name}"
+  role_definition_name = "Key Vault Secrets Officer"
   principal_id         = azurerm_user_assigned_identity.runner.principal_id
 }
 
@@ -215,5 +228,5 @@ resource "azurerm_container_app_job" "digest" {
     }
   }
   tags       = local.tags
-  depends_on = [azurerm_role_assignment.state, azurerm_role_assignment.secrets, azurerm_role_assignment.backup_writer]
+  depends_on = [azurerm_role_assignment.state, azurerm_role_assignment.secrets, azurerm_role_assignment.codex_auth, azurerm_role_assignment.backup_writer]
 }

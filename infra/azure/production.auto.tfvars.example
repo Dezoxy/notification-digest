@@ -22,13 +22,9 @@ app_env = {
   DIGEST_FROM = "digest@example.com"
   DIGEST_FROM_NAME = "My Digest"
   DIGEST_TO = "owner@example.com"
-  ANTHROPIC_MODEL = "claude-opus-5-5"
-  CLAUDE_TIMEOUT_SECONDS = "600"
-  # Separate shared API fallback budget; two models get about 300s each.
-  FALLBACK_TIMEOUT_SECONDS = "600"
-  CLAUDE_EFFORT = "high"
-  CLAUDE_CONFIG_DIR = "/tmp/claude-home"
-  DISABLE_AUTOUPDATER = "1"
+  CODEX_MODEL = "gpt-6.2-sol"
+  CODEX_TIMEOUT_SECONDS = "600"
+  CODEX_EFFORT = "high"
   X_ENABLED = "true"
   NEWS_FEEDS = "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml,https://arstechnica.com/ai/feed/,https://techcrunch.com/category/artificial-intelligence/feed/,https://spectrum.ieee.org/feeds/topic/robotics.rss,https://the-decoder.com/feed/,https://simonwillison.net/atom/everything/,https://www.therobotreport.com/feed/,https://jack-clark.net/feed/,https://feeds.bbci.co.uk/news/world/rss.xml,https://www.aljazeera.com/xml/rss/all.xml,https://www.politico.eu/feed/,https://telex.hu/rss,https://www.portfolio.hu/rss/all.xml,https://www.ft.com/world?format=rss,https://openai.com/news/rss.xml,https://deepmind.google/blog/rss.xml,https://github.blog/changelog/feed/,https://www.latent.space/feed,https://huggingface.co/blog/feed.xml,https://www.ecb.europa.eu/rss/press.html,https://www.federalreserve.gov/feeds/press_all.xml,https://444.hu/feed,https://www.direkt36.hu/feed/,https://kyivindependent.com/news-archive/rss/,https://warontherocks.com/feed/,https://www.coindesk.com/arc/outboundfeeds/rss/,https://www.quantamagazine.org/feed/,https://www.newscientist.com/feed/home/,https://www.technologyreview.com/feed/,https://arstechnica.com/science/feed/"
   POSITIONS_TG_CHANNELS = "ASI_Alliance,fetchunofficial,AGIPriceTalks"
@@ -47,7 +43,7 @@ app_env = {
   TELEGRAM_RELAY_THREAD_ID = "REPLACE_WITH_THREAD_ID"
   PATREON_CAMPAIGN_ID = "REPLACE_WITH_CAMPAIGN_ID"
   TRANSLATE_HU_ENABLED = "true"
-  TRANSLATE_MODEL = "claude-sonnet-5-5"
+  TRANSLATE_MODEL = "gpt-6.1-terra"
   TRANSLATE_EFFORT = "high"
   TRANSLATE_TIMEOUT_SECONDS = "300"
   VERIFY_DAILY_ENABLED = "true"
@@ -55,13 +51,6 @@ app_env = {
   VERIFY_DAILY_MAX_WEB_OPS = "20"
   CONTEXT_ENABLED = "true"
   CONTEXT_MAX_PER_RUN = "1"
-  # Claude API fallback over workload identity federation (identifiers, not
-  # secrets; all five or none). See docs/azure-migration.md.
-  ANTHROPIC_FEDERATION_RULE_ID = "fdrl_REPLACE_WITH_RULE_ID"
-  ANTHROPIC_ORGANIZATION_ID = "REPLACE_WITH_CONSOLE_ORGANIZATION_UUID"
-  ANTHROPIC_SERVICE_ACCOUNT_ID = "svac_REPLACE_WITH_SERVICE_ACCOUNT_ID"
-  ANTHROPIC_FEDERATION_AUDIENCE = "api://REPLACE_WITH_AUDIENCE_APP_ID"
-  ANTHROPIC_FEDERATION_TENANT_ID = "REPLACE_WITH_ENTRA_TENANT_ID"
 }
 
 secret_names = {
@@ -70,7 +59,6 @@ secret_names = {
   TG_SESSION = "digest-tg-session"
   SMTP_USER = "digest-smtp-user"
   SMTP_PASSWORD = "digest-smtp-password"
-  CLAUDE_CODE_OAUTH_TOKEN = "digest-claude-oauth-token"
   POLYMARKET_PROXY_KEY = "digest-polymarket-proxy-key"
   SITE_INGEST_KEY = "digest-site-ingest-key"
   SITE_PUBLIC_BASE = "digest-site-public-base"
@@ -81,6 +69,6 @@ secret_names = {
   PATREON_SESSION_COOKIE = "digest-patreon-session-cookie"
   GHCR_PULL_TOKEN = "digest-ghcr-pull-token"
 }
-# No fallback API key is mapped on purpose: the fallback authenticates with the
-# managed identity through workload identity federation, so there is nothing
-# to store here.
+# The Codex login (codex_auth_secret_name, default "digest-codex-auth") is not
+# mapped here on purpose: the jobs read and rewrite it at run time, and it is
+# never an environment variable. No API key is mapped either.

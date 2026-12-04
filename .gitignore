@@ -15,7 +15,7 @@ __pycache__/
 *.db
 *.sqlite3
 
-# local dev container state: Claude OAuth credentials + private digest archives
+# local dev container state: model CLI credentials + private digest archives
 local-data/
 
 # os / build
