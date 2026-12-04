@@ -1,6 +1,6 @@
 """Hacker News collector: front-page stories via Algolia HN Search, Firebase fallback.
 
-See CLAUDE.md and PLAN.md for the full plan. This module is synchronous
+See AGENTS.md and PLAN.md for the full plan. This module is synchronous
 (urllib), matching rss.py/polymarket.py -- the caller (digest/main.py) runs
 collectors sequentially, one at a time, so there is nothing else in flight
 to block on.

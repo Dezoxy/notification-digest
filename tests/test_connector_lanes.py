@@ -2,7 +2,7 @@
 
 Real SQLite state (tmp_path) and a real Config; the collector, summarizer,
 Telegram delivery and the publish HTTP call are the monkeypatched boundaries,
-so nothing here reaches the network (CLAUDE.md Hard rules).
+so nothing here reaches the network (AGENTS.md Hard rules).
 """
 
 from __future__ import annotations

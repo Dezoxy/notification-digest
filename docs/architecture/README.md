@@ -191,7 +191,7 @@ make check
 
 `make check` parses and inspects the workspace with the pinned Structurizr
 image; it needs Docker. `make docs` runs the mechanical half of the
-[docs-sync](../../.claude/skills/docs-sync/SKILL.md) audit. `make view` serves
+[docs-sync](../../.agents/skills/docs-sync/SKILL.md) audit. `make view` serves
 the workspace locally for a visual review, and `make export` writes SVG, PNG and
 Mermaid into `generated/`, which is gitignored.
 

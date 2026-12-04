@@ -94,9 +94,9 @@ true at the multi-channel cutover.
 
 ## Workflow
 
-- Implementation code and doc drafts are written by Sonnet subagents (Agent
-  tool, model sonnet); the main session reviews every line and applies
-  corrections itself before anything counts as done.
+- Implementation code and doc drafts may be delegated to a subagent; the main
+  session reviews every line and applies corrections itself before anything
+  counts as done.
 - All work happens on feature branches; merge to main only via PR. Direct
   pushes to main are blocked by `.githooks/pre-push` (activated per-clone
   with `git config core.hooksPath .githooks`); `ALLOW_MAIN_PUSH=1` exists
@@ -126,8 +126,8 @@ true at the multi-channel cutover.
   Container image: `ghcr.io/dezoxy/notification-digest` (private).
 - Before opening or updating any PR, run /docs-sync
   (`.agents/skills/docs-sync/SKILL.md`): audit the branch diff for
-  documentation it falsifies — README, PLAN.md's layout tree, this file and
-  its twin, the worker's READMEs and file header — and fix those docs in the
+  documentation it falsifies — README, PLAN.md's layout tree, this file, the
+  worker's READMEs and file header — and fix those docs in the
   same branch, with the proof in the PR body. A PR that changes paths,
   commands, or behavior without the matching doc adjustment is incomplete.
 - There is no automated code reviewer: the Codex review integration stopped
@@ -150,39 +150,37 @@ true at the multi-channel cutover.
 
 ## Agent harness
 
-- The `ecc@ecc` plugin was disabled globally (user scope) on 2026-09-30, so
-  `ecc:<name>` agents, skills and commands are no longer reachable in sessions
-  here. The harness is now curated in the owner's development base,
-  `~/Developer/development-base` (GitHub `Dezoxy/development-base`, the renamed
-  architecture-base). It is copied from the ECC fork at
-  `~/Developer/agent-base` (`Dezoxy/ECC`), which only tracks upstream
-  `affaan-m/ECC` and is never edited by hand;
-  `development-base/.claude/ecc/SOURCE.md` records provenance and every hand
-  edit.
-- A repository adopts the harness by copying it from the base, following the
-  base README's "Agent harness" section. This repo has NOT adopted it yet.
+- Codex is the agent harness here (since 2026-12-04). It reads this file, the
+  skills in `.agents/skills/` and, once the project is trusted, the command
+  rules in `.codex/rules/digest.rules`. `CLAUDE.md` and `.claude/` were
+  removed; do not add them back as copies of these files. A skill written
+  `/docs-sync` in this file is the skill `docs-sync`; mention it as
+  `$docs-sync` where the harness has no such slash command.
+- `.codex/rules/digest.rules` is project policy. It forbids force pushes,
+  pushes to `main` and package publishes. It lets the toolchain steps that need
+  the network (`uv sync`, `uv lock`, `npm ci`) and read-only `gh` queries run
+  without a prompt; an allowed command runs outside the sandbox, so nothing
+  that executes repository code is allowed there. Lint and tests need no rule:
+  they run inside the sandbox. Each rule carries its own examples; test a
+  change with `codex execpolicy check --rules .codex/rules/digest.rules --
+  <command>`.
+- Nothing in the repository stops an agent from reading the secret files that
+  `.gitignore` covers (`.env`, `*.session`, `*cookies*.json`, `local-data/`).
+  Codex's read-deny lists are permission profiles in the user's own
+  `~/.codex/config.toml`, not project files. Do not read those files.
+- The wider harness (agents, hooks, more skills) is curated in the owner's
+  development base, `~/Developer/development-base` (GitHub
+  `Dezoxy/development-base`). A repository adopts it by copying from the base,
+  following the base README's "Agent harness" section. This repo has NOT
+  adopted it: it carries the four skills and the rules file only.
 - Do NOT run ECC's `/project-init` against this repo. It was evaluated on
-  2026-09-20 and rejected — `install-apply.js --target claude-project` plans
-  **825 operations**, copying all 22 languages' rule files, ~130 skill
-  directories, 68 agents and 160 script libs into `.claude/`, committed to a
-  repo that tracks 281 files in total. The installer copies everything,
-  unselected; the curated development base is the selective route.
-- ECC's upstream Python rules also contradict the Conventions above outright:
-  `black` + `isort` against the ruff-only rule, `os.environ`/`dotenv` at call
-  sites against the `config.py`-only rule, and `pytest --cov=src` against a
-  package that is `digest/`. The development base's copy already uses ruff but
-  still carries the other two, so this repo's Conventions win if it adopts
-  them.
-- `.claude/settings.json` is the one piece of that surface worth keeping: a
-  narrow permission allowlist for the real toolchain (uv, ruff, pytest, the
-  worker's npm scripts, read-only git/gh), plus denies for pushes to main,
-  package publishes and the secret files `.gitignore` already covers. It is
-  project policy; per-clone state belongs in `.claude/settings.local.json`,
-  which stays untracked.
-- ECC's installer also sets `includeCoAuthoredBy: false`. That is deliberately
-  NOT adopted here — it is an attribution choice for the owner to make, not a
-  side effect of a tooling install. The development base keeps attribution on
-  too.
+  2026-09-20 and rejected: the installer copies every language's rules,
+  about 130 skill directories and 68 agents, unselected. The curated
+  development base is the selective route.
+- The base's Python rules still contradict the Conventions above in two
+  places: `os.environ`/`dotenv` at call sites against the `config.py`-only
+  rule, and `pytest --cov=src` against a package that is `digest/`. This
+  repo's Conventions win if it adopts them.
 
 ## Verification
 

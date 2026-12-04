@@ -1,0 +1,32 @@
+# Command rules for Codex in this repository. Codex loads them only when the
+# project is trusted. The most restrictive matching rule wins.
+# Test a command: codex execpolicy check --pretty --rules .codex/rules/digest.rules -- git push --force
+
+# Never: main changes only through a pull request, and nothing is published by hand.
+prefix_rule(
+    pattern = ["git", "push", ["--force", "-f", "--force-with-lease"]],
+    decision = "forbidden",
+    justification = "No force pushes; add a commit instead.",
+    match = ["git push --force origin feat/x", "git push -f"],
+    not_match = ["git push -u origin feat/x"],
+)
+prefix_rule(
+    pattern = ["git", "push", "origin", "main"],
+    decision = "forbidden",
+    justification = "main changes only through a pull request.",
+    match = ["git push origin main"],
+    not_match = ["git push origin feat/x"],
+)
+prefix_rule(
+    pattern = [["npm", "uv"], "publish"],
+    decision = "forbidden",
+    justification = "Releases are git tags built by CI; nothing is published by hand.",
+    match = ["npm publish", "uv publish --token x"],
+)
+
+# Without a prompt: the toolchain steps that need the network, and read-only
+# GitHub queries. Lint and tests need no rule: they run inside the sandbox.
+prefix_rule(pattern = ["uv", ["sync", "lock"]], decision = "allow", match = ["uv sync", "uv lock --upgrade-package ruff"])
+prefix_rule(pattern = ["npm", "ci"], decision = "allow", match = ["npm ci"], not_match = ["npm install left-pad"])
+prefix_rule(pattern = ["gh", "pr", ["view", "checks"]], decision = "allow", match = ["gh pr view 351", "gh pr checks 351"], not_match = ["gh pr merge 351"])
+prefix_rule(pattern = ["gh", "run", ["list", "view"]], decision = "allow", match = ["gh run list --branch main"], not_match = ["gh run rerun 1"])

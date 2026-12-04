@@ -67,7 +67,7 @@ def _parse_utc(created_at: str) -> datetime:
 def _briefing_separator_label(created_at: str) -> str:
     """Render `created_at` as the daily prompt's "HH:MM CET/CEST" separator time.
 
-    Europe/Budapest, per CLAUDE.md's storage-stays-UTC / convert-at-render-
+    Europe/Budapest, per AGENTS.md's storage-stays-UTC / convert-at-render-
     time convention -- the digest's own creation instant, not "now" (a
     briefing written at 09:00 keeps that label regardless of when the daily
     brief that includes it later runs). `%Z` on a zoneinfo-aware datetime

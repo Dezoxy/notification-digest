@@ -1,6 +1,6 @@
 """Two secondary delivery channels: site publish (Cloudflare Worker PUT) and Telegram TL;DR.
 
-See CLAUDE.md and digest/deliver.py's `deliver_channels` for how these fit into
+See AGENTS.md and digest/deliver.py's `deliver_channels` for how these fit into
 the multi-channel delivery refactor. Kept as one small module (rather than
 two) because both channels are thin, stdlib-urllib HTTP calls sharing the
 same markdown-derived summary helpers (`extract_tldr`, `count_sections`,
@@ -181,7 +181,7 @@ class TelegramSendError(Exception):
     The message NEVER includes the response body or the request URL: the
     URL embeds the bot token (`https://api.telegram.org/bot{token}/...`),
     and a token-bearing string reaching a log line (or Loki) is exactly the
-    kind of secret leak CLAUDE.md's hard rules forbid. Only a status code or
+    kind of secret leak AGENTS.md's hard rules forbid. Only a status code or
     an exception type name is ever included.
 
     `status` carries the same HTTP status code structured (not just baked
@@ -949,7 +949,7 @@ def _local_header_label(created_at: str) -> str:
     """Render `created_at` (ISO8601 UTC) as an Europe/Budapest label, e.g. "Thu, Jul 31 · 18:07".
 
     This is the one place in this module tz conversion happens -- per
-    CLAUDE.md, storage stays UTC and render/email time is the only place
+    AGENTS.md, storage stays UTC and render/email time is the only place
     that converts, and a Telegram notification's header line IS a
     render-time display, exactly like digest/main.py's `_send_and_finalize`
     building `generated_at_label` for the email masthead. Mirrors that
@@ -1020,7 +1020,7 @@ def send_telegram_tldr(
     Error handling: the request URL embeds the bot token
     (`.../bot{token}/sendMessage`) and a failure response body could echo
     request content back -- NEITHER may ever reach a log line or an
-    exception message (CLAUDE.md's secrets-never-logged hard rule). Every
+    exception message (AGENTS.md's secrets-never-logged hard rule). Every
     failure is caught here and re-raised as `TelegramSendError` carrying
     only a status code (`HTTPError.code`) or the underlying exception's
     type name -- never `str(exc)`, `exc.url`, or a response body read.
@@ -1076,7 +1076,7 @@ def _send_message(payload: dict[str, Any], bot_token: str, timeout_seconds: int)
     that matters more than ordinary de-duplication would: the request URL
     embeds the bot token (`.../bot{token}/sendMessage`) and a failure
     response body can echo request content back, so NEITHER may ever reach
-    a log line or an exception message (CLAUDE.md's secrets-never-logged
+    a log line or an exception message (AGENTS.md's secrets-never-logged
     hard rule). Every failure is caught here and re-raised carrying only a
     status code (`HTTPError.code`) or the underlying exception's type name
     -- never `str(exc)`, `exc.url`, or a response body read. Two copies of

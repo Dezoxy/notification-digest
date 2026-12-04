@@ -5,7 +5,7 @@ authorized shape, and the unauthenticated control (200 with posts listed
 but `current_user_can_view` false and empty bodies), which is the case the
 collector exists to distinguish. No network is touched: `_fetch_page` is
 the module's only external edge and is monkeypatched, mirroring how
-CLAUDE.md requires the Telegram and X collectors to be mocked.
+AGENTS.md requires the Telegram and X collectors to be mocked.
 
 The one field NOT copied verbatim from that observation is `published_at`
 -- see `_recent_published_at` below for why a fixture timestamp that feeds

@@ -3,7 +3,7 @@
 Drives a real SQLite state database (tmp_path) so the dedup and seeding
 invariants are exercised against the actual schema rather than a mock. The
 collector's HTTP edge and the Claude CLI are the two external boundaries,
-and both are monkeypatched -- per CLAUDE.md, tests never reach the network.
+and both are monkeypatched -- per AGENTS.md, tests never reach the network.
 """
 
 from __future__ import annotations

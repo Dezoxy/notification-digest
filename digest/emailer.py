@@ -732,7 +732,7 @@ def render_html(body_md: str, allowed_urls: Collection[str], generated_at_label:
 
     ``generated_at_label`` is a pre-formatted, already-localized display
     string for the masthead timestamp (e.g. "Thu, Jul 31 · 18:07"). This
-    function does no timezone conversion of its own -- per CLAUDE.md,
+    function does no timezone conversion of its own -- per AGENTS.md,
     storage stays UTC and only render/email time converts, and the actual
     conversion happens in the caller (digest/deliver.py's `_deliver_email`),
     which is what has access to the run's local clock in the first place.

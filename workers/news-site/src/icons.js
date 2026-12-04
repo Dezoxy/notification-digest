@@ -44,7 +44,7 @@
 // quantize the two 512px renders (sharp: palette, 256 colours, dither 0),
 // then bump ICON_VERSION (see CACHE-BUSTING below).
 // Deliberately no generator script in this subtree — it is a Node/prettier
-// subtree (see the repo CLAUDE.md), and a one-off rasterizer does not get to
+// subtree (see the repo AGENTS.md), and a one-off rasterizer does not get to
 // live here.
 //
 // CACHE-BUSTING: iOS/Safari cache an icon by its URL, so a changed icon

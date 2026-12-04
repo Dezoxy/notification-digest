@@ -107,11 +107,10 @@ notification-digest/
 │       └── azure-deploy.yml      # reviewed OIDC plan/apply, schedules initially disabled; guarded image-pin auto-apply
 ├── .githooks/
 │   └── pre-push                  # blocks direct pushes to main (ALLOW_MAIN_PUSH=1 for bootstrap)
-├── .claude/
-│   ├── settings.json             # project permission allowlist; see CLAUDE.md "Agent harness"
-│   └── skills/                   # docs-sync, pr-summary — invocable as /docs-sync, /pr-summary
+├── .codex/
+│   └── rules/digest.rules        # Codex command rules; see AGENTS.md "Agent harness"
 ├── .agents/
-│   └── skills/                   # byte-identical mirror of .claude/skills, for non-Claude agents
+│   └── skills/                   # architecture-docs, architecture-views, docs-sync, pr-summary
 ├── digest/
 │   ├── __init__.py
 │   ├── __main__.py               # `python -m digest [daily [--force]|weekly|patreon|positions|relay|hide:<ch>]`

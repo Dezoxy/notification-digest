@@ -49,7 +49,7 @@ a browser to get around that, and the coverage of those subreddits already comes
 from news RSS, Hacker News and X, so nothing replaces it
 ([ADR 12](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0012-retire-reddit-collection.md)).
 RISK-007 is **not** marked accepted — the risk register calls it an open gap,
-because CLAUDE.md's hard rules name only the X collector explicitly, not
+because AGENTS.md's hard rules name only the X collector explicitly, not
 Patreon.
 
 ### Whose data this is, and where it goes

@@ -4,7 +4,7 @@ Drives a real SQLite state database (tmp_path) rather than a mock, so the
 partition invariant this feature rests on -- the window sweep and the
 positions claim are exact complements -- is exercised against the actual
 schema and the actual SQL. Telethon and the Claude CLI are the two external
-boundaries and both are monkeypatched; per CLAUDE.md, tests never reach the
+boundaries and both are monkeypatched; per AGENTS.md, tests never reach the
 network.
 """
 

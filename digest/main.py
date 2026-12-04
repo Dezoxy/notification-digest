@@ -162,7 +162,7 @@ _RECENT_ARCS_WINDOW = timedelta(days=7)
 # fire of the once-a-day timer and skipped as a no-op (see run_daily's own
 # docstring, step 2). Exists because the scheduling that decides WHEN
 # `python -m digest daily` runs is a systemd timer that lives OUTSIDE this
-# repo (see CLAUDE.md's Deploy note) -- this code cannot assume that timer
+# repo (see AGENTS.md's Deploy note) -- this code cannot assume that timer
 # only ever fires once a day, so it has to defend against a double-fire
 # itself, the same way `_TELEGRAM_MAX_AGE`/GUARD 1 defends the Telegram send
 # path against a different failure mode.
@@ -181,7 +181,7 @@ _RECENT_ARCS_WINDOW = timedelta(days=7)
 # `get_daily_digests_since` (digest/state.py), reused rather than a new
 # query (see that function's own docstring: it already returns `kind =
 # 'daily'` rows at/after a given ISO instant, exactly the shape this guard
-# needs) -- NOT a Budapest-calendar-day check: CLAUDE.md requires timestamps
+# needs) -- NOT a Budapest-calendar-day check: AGENTS.md requires timestamps
 # stay UTC and be converted to Europe/Budapest only at render/email time,
 # never in storage or state comparisons, so this guard has no
 # daylight-saving or local-midnight boundary edge cases of its own.
@@ -332,7 +332,7 @@ def _parse_hidden_channels(argv: list[str]) -> frozenset[str]:
     deliberately does not filter on delivery either. Only the reader-facing
     channels change.
 
-    Which runs use it is a homelab scheduling decision (see CLAUDE.md's
+    Which runs use it is a homelab scheduling decision (see AGENTS.md's
     Deploy note), not this repo's: today the 02:00 Budapest window runs
     `hide:telegram` (no 2am ping, but the site still carries overnight news
     for morning readers) and the 20:00 one runs `hide:telegram,site` (the
@@ -451,7 +451,7 @@ def _deliver(
     # _RECENT_COVERAGE_WINDOW, INCLUDING an unsent one still awaiting the
     # pending pass above -- see get_recent_digests' docstring for why
     # email_sent is deliberately not part of the filter. `now`/`since` are
-    # both UTC, per CLAUDE.md's storage-stays-UTC convention (created_at is
+    # both UTC, per AGENTS.md's storage-stays-UTC convention (created_at is
     # stored as `datetime.now(UTC).isoformat()`, see state.py's create_digest
     # -- comparing against a UTC `since` keeps that comparison meaningful).
     now = datetime.now(UTC)
@@ -1068,7 +1068,7 @@ def run_daily(cfg: Config, *, force: bool = False) -> bool:
     """Run the once-a-day brief synthesis + delivery cycle. Returns True if it completed OK.
 
     Invoked by `python -m digest daily` -- a SEPARATE systemd timer on the
-    homelab side (not this repo, see CLAUDE.md's Deploy note) fires this once
+    homelab side (not this repo, see AGENTS.md's Deploy note) fires this once
     a day, independently of the every-6-hours `python -m digest` timer that
     drives `_run`/`_deliver` above. Deliberately synchronous (plain `def`,
     no `asyncio.run` at the call site in `main()`): unlike `_run`, this mode
@@ -1098,7 +1098,7 @@ def run_daily(cfg: Config, *, force: bool = False) -> bool:
        never get retried until the NEXT day's daily run.
     2. Duplicate-fire guard (unless `force`): the scheduling that decides
        WHEN this function runs is a systemd timer living OUTSIDE this repo
-       (see CLAUDE.md's Deploy note), so this code cannot assume the timer
+       (see AGENTS.md's Deploy note), so this code cannot assume the timer
        only ever fires once a day. `get_daily_digests_since(conn, since)`,
        `since` being `_DAILY_DUPLICATE_GUARD_WINDOW` (20h, this module) before
        now, is reused (rather than a new query -- see that function's own
@@ -1406,7 +1406,7 @@ def run_weekly(cfg: Config) -> bool:
     Returns True if it completed OK.
 
     Invoked by `python -m digest weekly` -- a THIRD, separate systemd timer
-    on the homelab side (not this repo, see CLAUDE.md's Deploy note) fires
+    on the homelab side (not this repo, see AGENTS.md's Deploy note) fires
     this once a week, independently of both the every-6-hours `python -m
     digest` timer (`_run`/`_deliver`) and the once-a-day `python -m digest
     daily` timer (`run_daily`). Deliberately synchronous (plain `def`, no
@@ -1633,7 +1633,7 @@ def run_patreon(cfg: Config) -> bool:
     """Collect new Patreon posts, summarize each, and deliver one message per post.
 
     Invoked by `python -m digest patreon` -- its own hourly systemd timer on
-    the homelab side (see CLAUDE.md's Deploy note), independent of the
+    the homelab side (see AGENTS.md's Deploy note), independent of the
     every-6-hours window cycle. Synchronous: the collector is one plain
     HTTP request, with no async collector to await.
 
@@ -1937,7 +1937,7 @@ def run_positions(cfg: Config) -> bool:
     """Collect, summarize and deliver one positions-tracker update.
 
     Invoked by `python -m digest positions` -- its own 4-hourly systemd
-    timer on the homelab side (see CLAUDE.md's Deploy note), independent of
+    timer on the homelab side (see AGENTS.md's Deploy note), independent of
     the 6-hourly window cycle.
 
     Disabled-by-config is SUCCESS, not failure, matching `run_patreon`: an
@@ -2198,7 +2198,7 @@ def run_relay(cfg: Config) -> bool:
     """Forward new posts from every configured public channel, verbatim, into the hub topic.
 
     Invoked by `python -m digest relay` -- its own hourly systemd timer on
-    the homelab side (see CLAUDE.md's Deploy note), independent of every
+    the homelab side (see AGENTS.md's Deploy note), independent of every
     other run mode's schedule. See digest/relay.py's module docstring for
     why this exists as a separate, non-summarizing pipeline: no `items` or
     `digests` rows, no model call, only the `cursors` table.
@@ -2234,7 +2234,7 @@ def main() -> None:
     # pipeline (run_relay, digest/relay.py); no argument (or anything else)
     # keeps today's behavior exactly -- the every-6-hours collect+deliver
     # cycle (_run), unchanged. The scheduling itself (which timer fires which
-    # mode, and when) lives entirely outside this repo (see CLAUDE.md's
+    # mode, and when) lives entirely outside this repo (see AGENTS.md's
     # Deploy note); this is just the dispatch a systemd unit's ExecStart
     # invokes into.
     #

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fail when documentation contradicts the tree it documents.
 
-The mechanical half of the /docs-sync audit (.claude/skills/docs-sync/SKILL.md).
-It only checks claims derivable from the repo: mirrored files, resolvable
+The mechanical half of the /docs-sync audit (.agents/skills/docs-sync/SKILL.md).
+It only checks claims derivable from the repo: resolvable
 links, indexes, ADR format, the view register and cross-referenced IDs. A green
 run means "nothing provably false", not "docs are good".
 
@@ -39,9 +39,6 @@ VIEWS_DSL = ARCH / "model" / "views.dsl"
 #                 It holds whole checkouts, so scanning it double-reports the
 #                 real tree and reports files no branch contains.
 SKIP_DIRS = {"generated", "templates", "node_modules", ".git", "pr-summaries", "worktrees"}
-# Vendored rule sets (for example ECC's) keep upstream's relative links to
-# directories installed globally, not in this repo. They are not documentation.
-VENDORED = REPO / ".claude" / "rules"
 
 # Cited ID pattern -> the file that must define it (as a table row or heading).
 ID_OWNERS = {
@@ -94,58 +91,19 @@ def prose(text: str) -> str:
 
 
 def markdown_files() -> list[Path]:
-    roots = [REPO / "docs", REPO / ".claude", REPO / ".agents"]
-    files = [REPO / p for p in ("README.md", "AGENTS.md", "CLAUDE.md")]
+    roots = [REPO / "docs", REPO / ".agents"]
+    files = [REPO / p for p in ("README.md", "AGENTS.md")]
     for root in roots:
         files += [
             p
             for p in root.rglob("*.md")
             if not SKIP_DIRS.intersection(p.relative_to(REPO).parts)
-            and VENDORED not in p.parents
             # A symlink into overview/ is an alias for a document that already
             # appears under its own folder. Counting it twice would demand its
             # own index entry and report every finding in it twice.
             and not p.is_symlink()
         ]
     return [p for p in files if p.exists()]
-
-
-# The twins differ in exactly one respect in this repository: each points a
-# reader at its OWN copy of a skill, so CLAUDE.md says .claude/skills/ where
-# AGENTS.md says .agents/skills/. Normalising that one substitution keeps the
-# check able to catch every other drift, which is the drift that actually bites.
-TWIN_PATH_DIFFERENCE = (".agents/skills/", ".claude/skills/")
-
-
-def check_twins(f: Failures) -> None:
-    """AGENTS.md and CLAUDE.md carry the same instructions, modulo the skill path."""
-    claude = read(REPO / "CLAUDE.md")
-    agents = read(REPO / "AGENTS.md").replace(*TWIN_PATH_DIFFERENCE)
-    if agents != claude:
-        f.add(
-            "twins",
-            "AGENTS.md and CLAUDE.md differ by more than the skill path; "
-            "edit CLAUDE.md, copy to AGENTS.md, then restore its .agents/skills/ path",
-        )
-
-
-def check_skill_mirror(f: Failures) -> None:
-    """.agents/skills/ mirrors .claude/skills/ byte for byte."""
-    claude, agents = REPO / ".claude" / "skills", REPO / ".agents" / "skills"
-    for src in sorted(claude.glob("*/SKILL.md")):
-        mirror = agents / src.parent.name / "SKILL.md"
-        if not mirror.exists():
-            f.add("skill-mirror", f"{rel(src)} has no mirror at {rel(mirror)}")
-        elif mirror.read_bytes() != src.read_bytes():
-            f.add(
-                "skill-mirror",
-                f"{rel(mirror)} differs from {rel(src)} (the .claude/ copy is the source)",
-            )
-    for mirror in sorted(agents.glob("*/SKILL.md")):
-        if not (claude / mirror.parent.name / "SKILL.md").exists():
-            f.add(
-                "skill-mirror", f"{rel(mirror)} mirrors a skill that no longer exists"
-            )
 
 
 def check_links(f: Failures) -> None:
@@ -333,7 +291,7 @@ def check_self_links(f: Failures) -> None:
 PROSE_WIDTH = 80
 # Copied skills stay byte-identical to their canonical source in
 # development-base, so this repository does not get to rewrap them.
-SKILL_DIRS = (REPO / ".claude" / "skills", REPO / ".agents" / "skills")
+SKILL_DIRS = (REPO / ".agents" / "skills",)
 
 
 def check_line_width(f: Failures) -> None:
@@ -509,8 +467,6 @@ def check_heading_visibility(f: Failures) -> None:
 
 
 CHECKS = (
-    check_twins,
-    check_skill_mirror,
     check_links,
     check_self_links,
     check_line_width,
@@ -535,7 +491,7 @@ def main() -> int:
     for name, detail in failures:
         print(f"  [{name}] {detail}", file=sys.stderr)
     print(
-        "\nFix the docs in this branch. See .claude/skills/docs-sync/SKILL.md.",
+        "\nFix the docs in this branch. See .agents/skills/docs-sync/SKILL.md.",
         file=sys.stderr,
     )
     return 1
