@@ -44,7 +44,7 @@ notificationDigest.runner -> smtpRelay "Sends the digest as e-mail through" "SMT
 // ── Site ─────────────────────────────────────────────────────────────────────
 notificationDigest.site -> notificationDigest.siteDb "Reads published digests from and applies ingest to" "D1 binding" "Layer Deliver"
 owner -> notificationDigest.site "Browses the digest archive on" "HTTPS, web browser" "Person"
-chatgpt -> notificationDigest.site "Reads daily editions and lane posts from" "HTTPS, MCP (JSON-RPC), path capability token"
+chatgpt -> notificationDigest.site "Reads digests and lane posts from" "HTTPS, MCP (JSON-RPC), path capability token"
 
 // ── Secrets and delivery tooling ─────────────────────────────────────────────
 notificationDigest.runner -> keyVault "Resolves its runtime secrets from" "Key Vault references, managed identity" "Layer Run"

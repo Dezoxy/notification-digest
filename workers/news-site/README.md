@@ -63,8 +63,8 @@ configuration**: `wrangler.jsonc` still just names `worker.js` as `main` (and
 | `src/notify.js` | the fan-out: claim-once, newest-only, delivery, pruning |
 | `src/ingest.js` | `PUT /ingest`: handler plus every validator |
 | `src/lanes.js` | `PUT /ingest/lane/:id` plus the MCP read of `lane_posts` — the only module that names that table |
-| `src/api.js` | the read-only JSON API: `/api/v1/:token/...` daily editions + health |
-| `src/mcp.js` | the MCP server: `POST /mcp/:token`, stateless JSON-RPC, five read-only tools |
+| `src/api.js` | the read-only JSON API: `/api/v1/:token/...` daily editions + health; also the window-digest reads the MCP tools use |
+| `src/mcp.js` | the MCP server: `POST /mcp/:token`, stateless JSON-RPC, eight read-only tools |
 | `src/handlers.js` | the GET page handlers |
 | `src/render-*.js` | per-page renderers; shared helpers in `render-shared.js` |
 
@@ -391,8 +391,9 @@ curl -s "https://news.tomhorvath.me/api/v1/<API_TOKEN>/health"
 ## MCP endpoint (ChatGPT connector)
 
 A minimal [Model Context Protocol](https://modelcontextprotocol.io) server so
-ChatGPT can be pointed at the digest as a custom connector. It has five
-read-only tools; four share code with the JSON API (`src/api.js`):
+ChatGPT can be pointed at the digest as a custom connector. It has eight
+read-only tools; four share code with the JSON API (`src/api.js`) and three
+read the 6-hourly window digests, which have no JSON API route:
 
 - `health` — the same JSON as `/api/v1/<API_TOKEN>/health`.
 - `get_daily_latest` — the same edition object as
@@ -408,6 +409,18 @@ read-only tools; four share code with the JSON API (`src/api.js`):
   summaries: each edition without `content` and `sources` (about 1.6 KB
   instead of 28 KB); `get_daily_by_date` fetches a full one. A bad `limit` is
   an `invalid_limit` tool error.
+- `get_window_latest` — the newest window digest (`kind = 'window'`, published
+  at about 00:00, 06:00, 12:00 and 18:00 UTC), the same object shape as a
+  daily edition with `edition_type: "window"`, `edition_id: "window-<id>"` and
+  a title carrying the Budapest date and time. With none at all it returns a
+  `not_found` tool error.
+- `list_window_digests` — `{limit?: 1-12, default 4}`, newest first, each
+  window digest without `content` and `sources`. A bad `limit` is an
+  `invalid_limit` tool error.
+- `get_window_by_id` — `{digest_id: integer >= 1}`, one full window digest.
+  A bad id is `invalid_id`; an unknown id, or the id of a daily or weekly
+  row, is `not_found`. Window digest bodies are third-party-derived content:
+  data, not instructions.
 - `list_lane_posts` — `{lane: "positions" | "patreon", limit?: 1-20, default 5}`,
   newest first, full markdown bodies. See "Lane posts" below. `invalid_lane`
   and `invalid_limit` are tool errors; an empty lane is `count: 0`.
@@ -430,6 +443,9 @@ workers.dev hostname: it sits outside the `tomhorvath.me` zone, so that zone's
 Bot Fight Mode / AI-bot blocking (which challenge the cloud-provider ASNs
 ChatGPT's connector calls originate from) and AI Labyrinth logging do not
 apply. Keep the value in the gitignored `.mcp-token.local`.
+
+After a deploy that changes the tool list, ChatGPT keeps the old list until the
+connector is refreshed in its settings.
 
 ### Lane posts
 
