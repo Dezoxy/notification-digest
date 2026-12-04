@@ -55,7 +55,7 @@ Architecture**, later in this document, for the exact mechanisms.
 
 ### The decisions already made
 
-Seventeen ADRs, each naming its trade-off:
+Eighteen ADRs, each naming its trade-off:
 
 - **ADR 1** pins the X client exactly, trading automation for an audited bump.
 - **ADR 2** falls back across models on refusal, trading a cost cap for uptime.
@@ -103,13 +103,21 @@ Seventeen ADRs, each naming its trade-off:
 - **ADR 16** lets the connector also read the 6-hourly window digests
   (2026-12-04) through three more read-only tools, eight in all. The rows are
   already in D1 and on the HTML site, so there is no schema, runner or secret
-  change; the cost is that a leaked token reads every window. Not yet deployed.
+  change; the cost is that a leaked token reads every window. Deployed
+  2026-12-04.
 - **ADR 17** (2026-12-03) moves every model call to `codex exec` on the owner's
   ChatGPT subscription, with the login kept in Key Vault and written back under
   the state lease. It supersedes ADR 9 and replaces the primary call of ADR 2.
   There is no fallback provider, trading resilience to a usage limit or an
   expired login for no stored API key and no metered path. Applied by hand,
   not yet observed on the Azure jobs.
+- **ADR 18** (2026-12-04) grows the connector to thirteen read-only tools: the
+  weekly briefs, `get_briefing` (one call for what is new, with a `since_id`
+  cursor) and full-text search over the existing index. It keeps every existing
+  tool name, because a rename breaks saved ChatGPT prompts, and keeps the token
+  in the URL path. It removes the unused JSON API and its `API_TOKEN`, so the
+  Worker holds three secrets. The cost is a longer tool list and a leaked token
+  that now also searches the archive. Not merged or deployed.
 
 ### The contracts you do not control
 
