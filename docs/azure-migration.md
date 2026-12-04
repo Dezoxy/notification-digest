@@ -1108,8 +1108,9 @@ lease. Cursor jobs (`daytime`, `overnight`, `evening`, `positions`, `patreon`,
 `relay`) skip with a structured log and successful exit when startup is more
 than ten minutes late or contention exhausts the wait; the next cursor run can
 collect missed input. Investigate repeated skips by hand: no alert detects
-missing successful work (the freshness rule was removed in November 2026). Daily, weekly and backup remain hard
-failures for these conditions and require an explicit catch-up slot.
+missing successful work (the freshness rule was removed in November 2026).
+Daily, weekly and backup remain hard failures for these conditions and require
+an explicit catch-up slot.
 
 Lease acquisition, idempotent Blob reads and immutable bundle, index and chunk
 uploads allow three total attempts with 0.5/1-second backoff. Bundle and index
