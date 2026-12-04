@@ -183,6 +183,9 @@ for those grants. The condition should restrict the assignable roles to Storage
 Blob Data Contributor and Key Vault Secrets User, and must not add a
 principal-type condition: the stack's role assignments do not send
 `principalType`, so such a condition rejects them with `AuthorizationFailed`.
+The runner's write role on the Codex login is outside that list on purpose, so
+the workflow cannot create it; the owner does, once
+([Grant the runner write access to the login](#grant-the-runner-write-access-to-the-login)).
 Do not give the deployment identity secret-value access to the homelab vault.
 The separate secret-copy operator receives only the temporary source-read and
 target-write roles needed for the reviewed migration. Bootstrap resource-group
@@ -650,6 +653,7 @@ There is no fallback provider. What the log shows:
 | `error_type=CodexLoginUnavailable failure_stage=codex_login` | The secret could not be read or is not a login file. The job still runs, so collection and state continue; its model calls fail and are reported as summarization failures. |
 | `codex exec failed (auth)` | The login was restored but no longer works. Seed a new one. |
 | `codex exec failed (usage_limit)` | The subscription's limit was hit. Nothing to fix; later runs retry. |
+| `codex_login event=unchanged` | The login was restored and the CLI did not refresh it, so nothing was stored. The usual line. |
 | `codex_login event=stored` | A refreshed login was saved. |
 | `codex_login event=conflict` | A new login was seeded while the job ran. Yours is kept. |
 | `error_type=CodexLoginNotStored failure_stage=codex_login` | A refreshed login was lost. The next job will most likely need a new one. |
@@ -682,6 +686,41 @@ Do this before the first Codex image runs, and again whenever a job reports
 `codex exec failed (auth)`. Storing a new version while a job is running is
 safe: that job keeps yours.
 
+### Grant the runner write access to the login
+
+The deployment identity may assign only Storage Blob Data Contributor and Key
+Vault Secrets User
+([Prepare configuration and deployment identity](#prepare-configuration-and-deployment-identity)).
+The login needs Key Vault Secrets Officer on its one secret, which is not on
+that list. A workflow apply that has to create
+`azurerm_role_assignment.codex_auth` therefore stops on it with
+`AuthorizationFailed` and changes nothing, because the jobs depend on it. Do
+not widen the condition: the pipeline could then grant write access to vault
+secrets.
+
+Create the assignment once with the owner's login, through Terraform so that it
+is recorded in state. This needs the same variables as the workflow, as a
+private `infra/azure/production.auto.tfvars.json` (git ignores it), and a
+private backend file with the four backend values plus `use_oidc = false` and
+`use_cli = true`:
+
+```bash
+export TF_DATA_DIR="$(mktemp -d)" ARM_USE_CLI=true
+export ARM_SUBSCRIPTION_ID=YOUR_SUBSCRIPTION_ID
+terraform -chdir=infra/azure init -input=false -backend-config=/PRIVATE/backend.hcl
+terraform -chdir=infra/azure plan -target=azurerm_role_assignment.codex_auth \
+  -out=/PRIVATE/role.tfplan
+# Go on only if it says: Plan: 1 to add, 0 to change, 0 to destroy.
+terraform -chdir=infra/azure apply /PRIVATE/role.tfplan
+rm -rf "$TF_DATA_DIR" /PRIVATE/role.tfplan; unset TF_DATA_DIR
+```
+
+`TF_DATA_DIR` keeps this backend setting out of `infra/azure/.terraform`. The
+plan file is sensitive; delete it. Afterwards the workflow's plan no longer
+lists the assignment. This was done for production on 2026-12-04, after a
+workflow apply had been refused. A rebuilt environment needs it again before
+its first apply with `jobs_enabled`.
+
 ### Moving from the Claude CLI
 
 1. Seed the login as above.
@@ -695,11 +734,15 @@ safe: that job keeps yours.
    becomes a `gpt-...` id; `FALLBACK_*`, `ANTHROPIC_FEDERATION_*`,
    `ANTHROPIC_WORKSPACE_ID`, `CLAUDE_CONFIG_DIR` and `DISABLE_AUTOUPDATER` go;
    `CLAUDE_CODE_OAUTH_TOKEN` leaves `secret_names`.
-4. Run the manual plan/apply once. The plan carries the new image, the login
-   settings and a role assignment, so it is not image-only and the release
-   guard would refuse it. Image and settings change together.
+4. Create the runner's role on the login by hand
+   ([above](#grant-the-runner-write-access-to-the-login)), then run the manual
+   plan/apply once. That plan carries the new image and the login settings for
+   all nine jobs, so it is not image-only and the release guard would refuse
+   it. Image and settings change together.
 5. Watch one `daytime` and one `daily` execution: a delivered digest, a
-   `codex usage` line, and `codex_login event=stored` or no login line at all.
+   `codex usage` line, and `codex_login event=unchanged` or `event=stored`. A
+   run with nothing to summarize logs the login line without a usage line; a
+   job that never calls the model, such as `relay`, logs neither.
    To roll back, revert the merge (Terraform now rejects the old settings),
    restore the previous variables and image pin, and apply by hand. The Claude
    token stays in the vault until the next step, so that works.
