@@ -569,7 +569,7 @@ What is NOT verified in this repo, and must be watched on the first live run: th
 
 ### 4.23 `digest/codex_cli.py` + `digest/codex_auth.py`: the Codex runner and login
 
-Every model call is one `codex exec` call: the OpenAI Codex CLI (npm `@openai/codex`, pinned in the `Dockerfile` and bumped by Renovate) on the owner's ChatGPT subscription. Flat fee; no API key and no pay-per-token path exists. It replaced the Claude CLI and the Claude API fallback chain on 2026-12-03 ([ADR 17](docs/architecture/decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md), which supersedes ADR 9). The change is implemented but not yet deployed, and no scheduled digest has been summarized by Codex on the Azure jobs yet.
+Every model call is one `codex exec` call: the OpenAI Codex CLI (npm `@openai/codex`, pinned in the `Dockerfile` and bumped by Renovate) on the owner's ChatGPT subscription. Flat fee; no API key and no pay-per-token path exists. It replaced the Claude CLI and the Claude API fallback chain on 2026-12-03 ([ADR 17](docs/architecture/decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md), which supersedes ADR 9). It was applied to the Azure jobs by hand on 2026-12-04, and that day's `daytime` and `evening` digests were the first summarized by Codex.
 
 **The runner.** `digest/codex_cli.py`'s `run_exec` is the only place the CLI is run. `summarize.py`'s `run_codex` wraps it for the toolless calls; `verify.py`'s `run_codex_verify` is the one call with web search on. Failures raise `CodexError` with a `reason` of timeout, auth, usage_limit, refusal, cli_exit, cli_error or no_output. The patterns that classify a usage limit and a refusal from the CLI's output have not been observed against a real one, so they are guesses. Errors and logs never carry CLI output, because it can echo the prompt. Each call logs one `codex usage: model=… input_tokens=… output_tokens=…` line; the subscription reports no cost.
 
@@ -587,7 +587,7 @@ If the login cannot be restored the job still runs (collection and state continu
 
 `translate_digest` tracks which model its own inner retry actually used (`TRANSLATE_MODEL`, then `TRANSLATE_MODEL_FALLBACK` on a refusal) and fixes the `ModelRun` up afterwards, because `run_model` can only label the one model id it was told about. Patreon, positions and context primers deliberately discard their `ModelRun`: the first two never reach a site page (with `CONNECTOR_LANES` set they additionally go to the MCP-only `lane_posts` table, §4.14), and a context primer is not a digest.
 
-Not verified yet: the Key Vault round trip was tested against a fake vault only, output quality has not been compared with the Claude digests (`scripts/replay_digest_prompts.py` exists for that), and the image build was not run locally.
+Observed on the Azure jobs since 2026-12-04: every run restores the login from the real vault and logs `codex_login event=unchanged`. Not verified yet: a refreshed login stored back to the real vault (that half is tested against a fake vault only), and output quality has not been compared with the Claude digests (`scripts/replay_digest_prompts.py` exists for that).
 
 ## 5. Summarization prompt design
 
@@ -761,7 +761,7 @@ Phases 1–4 below shipped long ago; everything past them was delivered incremen
    `CODEX_HOME` (needs a storage account key). Trade-offs: the vault holds a
    credential for the whole ChatGPT account and the runner can write it; the
    exposure moved from API spend to the usage limit; collected text now goes
-   to OpenAI under the account's terms. Implemented, not yet deployed. See
+   to OpenAI under the account's terms. Deployed 2026-12-04. See
    [ADR 17](docs/architecture/decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md)
    and `docs/azure-migration.md#codex-login`.
 

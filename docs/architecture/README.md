@@ -172,7 +172,7 @@ row is upgraded.
 | 14 | [Checkpoint changed chunks instead of full bundles](decisions/0014-checkpoint-changed-chunks-instead-of-full-bundles.md) | Accepted 2026-11-26; released with the default (`bundle`), switching to `objects` is a separate infra change |
 | 15 | [Serve the positions and patreon lanes through the MCP connector](decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md) | Accepted 2026-12-02; live, positions lane observed, patreon lane and ChatGPT read not yet observed |
 | 16 | [Serve the window digests through the MCP connector](decisions/0016-serve-the-window-digests-through-the-mcp-connector.md) | Accepted 2026-12-04; amends ADR 13; deployed 2026-12-04, no ChatGPT call to the new tools observed yet; amended by ADR 18 |
-| 17 | [Summarize with Codex on the ChatGPT subscription login](decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md) | Accepted 2026-12-03; implemented, not deployed yet, no digest summarized by Codex |
+| 17 | [Summarize with Codex on the ChatGPT subscription login](decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md) | Accepted 2026-12-03; live since 2026-12-04, the `daytime` and `evening` digests of that day were summarized by Codex; a stored login refresh is not yet observed |
 | 18 | [Extend the MCP connector and remove the JSON API](decisions/0018-extend-the-mcp-connector-and-remove-the-json-api.md) | Accepted 2026-12-04; amends ADRs 13 and 16; not merged or deployed, no ChatGPT call to the new tools observed, scheduled-task use unverified |
 
 New ADRs use [the template](templates/adr.md) and keep the `NNNN-short-title.md`
