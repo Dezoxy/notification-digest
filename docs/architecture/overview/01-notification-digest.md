@@ -26,6 +26,8 @@ on the owner's request, through a read-only connector
 ([ADR 13](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md)),
 and, since 2026-12-02, the `positions` and `patreon` lanes as well
 ([ADR 15](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)).
+The 6-hourly window digests are to follow through the same connector
+([ADR 16](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0016-serve-the-window-digests-through-the-mcp-connector.md)), once deployed.
 Collection is always outbound: nothing the system runs accepts an inbound
 connection from a source.
 

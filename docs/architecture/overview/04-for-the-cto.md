@@ -63,7 +63,9 @@ News Site gets a model-written summary plus a deep link back to the original
 Telegram topic by explicit owner configuration and never touches the site.
 The `positions` and `patreon` lane summaries also stay off the site; they
 additionally reach ChatGPT through the MCP connector (ADR 15), which
-`CONNECTOR_LANES` has enabled in production since 2026-12-02.
+`CONNECTOR_LANES` has enabled in production since 2026-12-02. ADR 16 adds the
+6-hour window digests to what the connector reads (decided 2026-12-04, not yet
+deployed).
 
 **Data Classification**'s GDPR section is explicitly reasoning, not a legal
 opinion: it argues that summarizing one's own feeds for personal reading is

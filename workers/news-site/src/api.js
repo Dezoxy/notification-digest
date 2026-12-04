@@ -1,4 +1,6 @@
 // Read-only JSON API over the daily editions: /api/v1/:token/...
+// Also the window-digest reads (kind = 'window') behind the MCP window tools;
+// those have no /api/v1 route.
 //
 // Auth is API_TOKEN in the path (see apiTokenMatches). A wrong or missing
 // token returns the site's uniform notFound(), so the API's existence is not
@@ -14,6 +16,8 @@ import { budapestDateParts, budapestOffsetMinutes } from "./dates.js";
 export const SCHEMA_VERSION = "1.0";
 export const DEFAULT_LIMIT = 7;
 export const MAX_LIMIT = 14;
+export const WINDOW_DEFAULT_LIMIT = 4;
+export const WINDOW_MAX_LIMIT = 12;
 const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Never select provenance (internal), body_html or the *_hu columns.
@@ -96,23 +100,28 @@ function arrayOfObjects(text, keys) {
   return parsed.filter((x) => x && typeof x === "object").map((x) => pick(x, keys));
 }
 
-async function buildEdition(row) {
+// Daily editions and the 6-hourly window digests share one object shape; only
+// the id, type and title differ. The daily output must stay byte-identical.
+async function buildEdition(row, type = "daily") {
   const created = new Date(row.created_at);
   const date = ymdString(budapestDateParts(created));
+  const isWindow = type === "window";
   const body = row.body_md ?? "";
   const sourceCounts = parseJson(row.source_counts, null);
   const failed = parseJson(row.failed_sources, []);
   return {
     schema_version: SCHEMA_VERSION,
-    edition_id: `daily-${date}`,
+    edition_id: isWindow ? `window-${row.id}` : `daily-${date}`,
     digest_id: row.id,
-    edition_type: "daily",
+    edition_type: type,
     status: "complete",
     date,
     timezone: TIMEZONE,
     published_at: budapestIso(created),
     published_at_utc: created.toISOString().slice(0, 19) + "Z",
-    title: `Daily brief — ${date}`,
+    title: isWindow
+      ? `Window digest — ${budapestIso(created).slice(0, 16).replace("T", " ")}`
+      : `Daily brief — ${date}`,
     tldr: row.tldr,
     content: { format: "markdown", body },
     sources: extractSources(body),
@@ -213,7 +222,38 @@ export async function listDailyEditions(env, limit) {
   )
     .bind(limit)
     .all();
-  return Promise.all((results ?? []).map(buildEdition));
+  return Promise.all((results ?? []).map((row) => buildEdition(row)));
+}
+
+// The 6-hourly window digests (kind = 'window'), MCP-only: no /api/v1 route.
+// The newest window digest object, or null when none exists.
+export async function latestWindowDigest(env) {
+  const row = await env.DB.prepare(
+    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = 'window'
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+  ).first();
+  return row ? buildEdition(row, "window") : null;
+}
+
+// The newest `limit` window digests (full objects), newest first.
+export async function listWindowDigests(env, limit) {
+  const { results } = await env.DB.prepare(
+    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = 'window'
+       ORDER BY created_at DESC, id DESC LIMIT ?`,
+  )
+    .bind(limit)
+    .all();
+  return Promise.all((results ?? []).map((row) => buildEdition(row, "window")));
+}
+
+// One window digest by digests.id, or null. A daily/weekly id is not a match.
+export async function windowDigestById(env, id) {
+  const row = await env.DB.prepare(
+    `SELECT ${EDITION_COLUMNS} FROM digests WHERE kind = 'window' AND id = ?`,
+  )
+    .bind(id)
+    .first();
+  return row ? buildEdition(row, "window") : null;
 }
 
 export async function handleDailyApi(env, token, which, url) {

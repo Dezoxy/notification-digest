@@ -55,7 +55,7 @@ Architecture**, later in this document, for the exact mechanisms.
 
 ### The decisions already made
 
-Sixteen ADRs, each naming its trade-off:
+Seventeen ADRs, each naming its trade-off:
 
 - **ADR 1** pins the X client exactly, trading automation for an audited bump.
 - **ADR 2** falls back across models on refusal, trading a cost cap for uptime.
@@ -100,6 +100,10 @@ Sixteen ADRs, each naming its trade-off:
   trading one more place the private tracker rests for not having to filter
   the site's queries. Opt-in through `CONNECTOR_LANES`, off by default in the
   code and enabled in production since 2026-12-02.
+- **ADR 16** lets the connector also read the 6-hourly window digests
+  (2026-12-04) through three more read-only tools, eight in all. The rows are
+  already in D1 and on the HTML site, so there is no schema, runner or secret
+  change; the cost is that a leaked token reads every window. Not yet deployed.
 - **ADR 17** (2026-12-03) moves every model call to `codex exec` on the owner's
   ChatGPT subscription, with the login kept in Key Vault and written back under
   the state lease. It supersedes ADR 9 and replaces the primary call of ADR 2.
