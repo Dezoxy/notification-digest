@@ -4,7 +4,7 @@ Date: 2026-10-09
 
 ## Status
 
-Superseded by [16. Summarize with Codex on the ChatGPT subscription login](0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)
+Superseded by [17. Summarize with Codex on the ChatGPT subscription login](0017-summarize-with-codex-on-the-chatgpt-subscription-login.md)
 (2026-12-03). The Claude API fallback was removed there; the text below is kept
 as written because it records what was decided on 2026-10-09.
 

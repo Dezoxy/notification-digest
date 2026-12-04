@@ -101,7 +101,7 @@ personal-account credential compromise, for which no service-credential model
 exists (RISK-002); X account suspension or any
 source losing free access, with no budget line to replace one (RISK-003,
 RISK-006); the summarization cost exposure (RISK-004) — no metered path exists any
-more (every call runs on the flat-fee ChatGPT subscription, ADR 16), so the
+more (every call runs on the flat-fee ChatGPT subscription, ADR 17), so the
 exposure is the subscription's usage limit, not spend, and QA-07 still states
 that no cap is enforced in code; and the lack of a fallback provider
 (RISK-016). Cloud spend is the same shape: a

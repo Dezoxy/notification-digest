@@ -1,4 +1,4 @@
-# 16. Summarize with Codex on the ChatGPT subscription login
+# 17. Summarize with Codex on the ChatGPT subscription login
 
 Date: 2026-12-03
 

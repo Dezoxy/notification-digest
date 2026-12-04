@@ -123,7 +123,7 @@ failure notification to the owner.
   [QA-07](../requirements/quality-attributes.md) naming cost as a quality
   attribute and [RISK-004](../risks/architecture-risks.md) tracking the
   summarization exposure. No metered summarization spend exists: the model
-  calls run on a flat-fee subscription ([ADR 16](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)). The
+  calls run on a flat-fee subscription ([ADR 17](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md)). The
   signals are log lines: `codex usage: model=... input_tokens=...
   output_tokens=...` after each call (the subscription reports no cost),
   `codex_login event=stored` when a refreshed login was saved, and, when the

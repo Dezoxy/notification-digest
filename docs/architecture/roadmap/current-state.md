@@ -18,7 +18,7 @@ fallback moved the same way: OpenRouter is gone, and from 2026-10-08 a failed
 0009](../decisions/0009-fall-back-to-the-claude-api-over-workload-identity-federation.md)).
 
 The model calls changed again on 2026-12-03 ([ADR
-16](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)). Every call is now
+17](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md)). Every call is now
 `codex exec` on the owner's ChatGPT subscription, with the login kept in Key
 Vault and written back by the jobs under the state lease, and there is no
 fallback provider. This is the design in the code and these documents. It is
@@ -128,7 +128,7 @@ once the owner observed the community doesn't react or reply on Telegram at all
 |---|---|
 | End-to-end run latency has never been measured | [TD-003](../risks/technical-debt.md) |
 | A restore from the backup storage account has never been exercised | [backup-strategy.md](../reliability/backup-strategy.md) |
-| No scheduled digest has been summarized by Codex on the Azure jobs; the Key Vault login round trip was tested with a fake vault only; the CLI's wording for a refusal and a usage limit has not been observed; output quality has not been compared with the Claude digests | [ADR 16](../decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md), [RISK-017](../risks/architecture-risks.md), [RISK-018](../risks/architecture-risks.md) |
+| No scheduled digest has been summarized by Codex on the Azure jobs; the Key Vault login round trip was tested with a fake vault only; the CLI's wording for a refusal and a usage limit has not been observed; output quality has not been compared with the Claude digests | [ADR 17](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md), [RISK-017](../risks/architecture-risks.md), [RISK-018](../risks/architecture-risks.md) |
 | Real lease contention between two overlapping executions has not been tested; the lease is the only overlap guard | [deployment-architecture.md](../deployment/deployment-architecture.md) |
 | The D1 rebuild-from-state path has never been exercised end to end | [TD-002](../risks/technical-debt.md) |
 | `arc_context` has no prune | [TD-001](../risks/technical-debt.md) |

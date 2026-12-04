@@ -14,7 +14,7 @@ platform timeout. The runner allows at most ten minutes waiting
 for the lease and 35 minutes of active work, then fences the process group.
 Since 2026-12-03 every model call is `codex exec` on the ChatGPT subscription
 login, with no fallback provider (see [Codex login](#codex-login) and
-[ADR 16](architecture/decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md));
+[ADR 17](architecture/decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md));
 the rest of this paragraph is the cutover record of the Claude CLI it replaced.
 The cutover preserved `CLAUDE_CODE_OAUTH_TOKEN` subscription authentication,
 models, effort, prompts, translations and verification; fallbacks moved from
@@ -51,7 +51,7 @@ applications using the same account.
 
 Status on 2026-12-03: the model calls moved from the Claude CLI to the Codex
 CLI on a ChatGPT subscription login, and the Claude API fallback was removed
-([ADR 16](architecture/decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)).
+([ADR 17](architecture/decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md)).
 The paragraphs above stay as the record of the cutover; what runs now is in
 [Codex login](#codex-login). Not recorded yet: a scheduled digest summarized by
 Codex on the Azure jobs, the login round trip against the real vault, and an
@@ -622,7 +622,7 @@ not an image rollback.
 ## Codex login
 
 Every model call is `codex exec` on the owner's ChatGPT subscription
-([ADR 16](architecture/decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)).
+([ADR 17](architecture/decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md)).
 Codex has no long-lived subscription token: the login is a file, `auth.json`,
 which the CLI rewrites whenever it refreshes its tokens. The jobs keep it as
 one Key Vault secret, `digest-codex-auth` (`codex_auth_secret_name`):

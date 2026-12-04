@@ -25,7 +25,7 @@ newsFeeds = softwareSystem "News Feeds" "Third-party RSS and Atom feeds followed
 
 // ── Summarization ────────────────────────────────────────────────────────────
 // One box, one call: the runner summarizes through the headless Codex CLI on the
-// owner's ChatGPT subscription, with no fallback provider (ADR 16). It is not
+// owner's ChatGPT subscription, with no fallback provider (ADR 17). It is not
 // the ChatGPT box below, which is the reader's client of the MCP connector.
 codex = softwareSystem "Codex" "Summarizes a window of collected items through the headless Codex CLI on the owner's ChatGPT subscription." "External"
 

@@ -6,7 +6,7 @@
 - Keeping enough state to guarantee that a re-run duplicates nothing.
 - Summarizing a window of items into a digest with the Codex CLI, and handling
   a failed model call: there is no fallback provider, so the step fails and the
-  items wait for the next run ([ADR 16](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0016-summarize-with-codex-on-the-chatgpt-subscription-login.md)).
+  items wait for the next run ([ADR 17](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md)).
 - Delivering that digest to the channels the owner actually reads, and serving
   the public archive that one of those channels is.
 - The Cloudflare Worker in `workers/news-site/`, because it is a delivery
