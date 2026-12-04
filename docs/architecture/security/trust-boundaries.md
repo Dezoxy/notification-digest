@@ -85,7 +85,7 @@ digest data — see "Delivery tooling" below.
   Since [ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md) the same token also opens the private positions tracker and
   the paid-post summaries; `CONNECTOR_LANES` has enabled them since 2026-12-02.
   [ADR 16](../decisions/0016-serve-the-window-digests-through-the-mcp-connector.md)
-  adds every 6-hour window digest to what the token opens (not yet deployed).
+  adds every 6-hour window digest to what the token opens (deployed 2026-12-04).
   Rotation is the only cut-off. `API_TOKEN` also appeared once in a Cloudflare
   firewall-log request path on the custom domain; its rotation is pending.
 - **The Polymarket proxy is internet-reachable.** The Worker answers on

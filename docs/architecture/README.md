@@ -48,11 +48,11 @@ the whole system.
 
 | Key | Audience | Question | Selection | Omits (and where that lives) | Update trigger | Visual check |
 |---|---|---|---|---|---|---|
-| Landscape | Everyone | Which systems does the digest sit between? | Everything except delivery tooling: 12 elements, 13 arrows (counted by addition, not from a render), including Egress Proxies between the runner and Polymarket and ChatGPT, which reads the site | Delivery tooling, which is the `Delivery` view's question | A source, channel or egress proxy is added or removed | Changed 2026-12-03 (ADR 17: Claude became Codex, Entra removed) and not looked at since. Last verified at reading size 2026-11-22 after ChatGPT was added (ADR 13); same minor flaw as 2026-10-23: the fan-out lines to Telegram and X pass behind the X arrow label |
-| Context | Everyone | Who reads the digest, what writes it, and where does it come out? | Owner, the system, Codex, Telegram, SMTP, ChatGPT (6 elements, against the 7 budget) | The five non-Telegram sources — they are `Sources`; including all six blew the overview budget | Delivery channels, a reader or the model provider change | Changed 2026-12-03 (ADR 17: the summarizer box is now Codex) and not looked at since. Last verified at reading size 2026-11-22 after ChatGPT was added (ADR 13) |
+| Landscape | Everyone | Which systems does the digest sit between? | Everything except delivery tooling: 12 elements, 13 arrows (counted by addition, not from a render), including Egress Proxies between the runner and Polymarket and ChatGPT, which reads the site | Delivery tooling, which is the `Delivery` view's question | A source, channel or egress proxy is added or removed | Changed by ADR 17 (Claude became Codex, Entra removed; merged after the 2026-12-04 check) and not looked at since. Last verified at reading size 2026-12-04 after the window digests were added (ADR 16); same minor flaw as 2026-10-23: the fan-out lines to Telegram and X pass behind the X arrow label |
+| Context | Everyone | Who reads the digest, what writes it, and where does it come out? | Owner, the system, Codex, Telegram, SMTP, ChatGPT (6 elements, against the 7 budget) | The five non-Telegram sources — they are `Sources`; including all six blew the overview budget | Delivery channels, a reader or the model provider change | Changed by ADR 17 (the summarizer box is now Codex; merged after the 2026-12-04 check) and not looked at since. Last verified at reading size 2026-12-04 after the window digests were added (ADR 16) |
 | Sources | Engineers | Which accounts and feeds does a run collect from? | The system, all six collection sources and Egress Proxies, which stands between the runner and Polymarket (8 elements, 7 arrows, against the 10/12 technical budget) | Delivery and state, which `Context` and `Containers` cover | A collector or egress proxy is added or retired | Verified at reading size 2026-10-23 after Reddit's removal (ADR 12) |
-| Containers | Engineers, architects | What are the building blocks, and which side of the trust boundary is each on? | All four containers, both trust-boundary groups, Telegram and ChatGPT | Non-Telegram sources, Egress Proxies (a collection-path element, like the sources it fronts) and SMTP (disabled in production); the model provider, which `Context` and `DigestRun` cover; delivery tooling | A container or interface changes | Verified at reading size 2026-11-22 after ChatGPT was added (ADR 13) |
-| Security | Owner, reviewer | What is reachable from the internet, where do secrets and identity come from, and what stays private? | The four containers plus Key Vault, the deploy path and ChatGPT (8 elements, against the 10 technical budget). The runner has two arrows to Key Vault: its secrets, and the Codex login (ADR 17) | Collection sources; their credentials are covered in [trust boundaries](security/trust-boundaries.md) | Exposure, secret flow, identity or network policy changes | Changed 2026-12-03 (ADR 17: Entra removed, second Key Vault arrow) and not looked at since. Last verified at reading size 2026-11-22 after ChatGPT was added (ADR 13) |
+| Containers | Engineers, architects | What are the building blocks, and which side of the trust boundary is each on? | All four containers, both trust-boundary groups, Telegram and ChatGPT | Non-Telegram sources, Egress Proxies (a collection-path element, like the sources it fronts) and SMTP (disabled in production); the model provider, which `Context` and `DigestRun` cover; delivery tooling | A container or interface changes | Verified at reading size 2026-12-04 after the window digests were added (ADR 16) |
+| Security | Owner, reviewer | What is reachable from the internet, where do secrets and identity come from, and what stays private? | The four containers plus Key Vault, the deploy path and ChatGPT (8 elements, against the 10 technical budget). The runner has two arrows to Key Vault: its secrets, and the Codex login (ADR 17) | Collection sources; their credentials are covered in [trust boundaries](security/trust-boundaries.md) | Exposure, secret flow, identity or network policy changes | Changed by ADR 17 (Entra removed, second Key Vault arrow; merged after the 2026-12-04 check) and not looked at since. Last verified at reading size 2026-12-04 after the window digests were added (ADR 16) |
 | DigestRun | Engineers | What happens during one scheduled digest run? | Runner, state, Telegram, the summarizer, the site | The login restore and store around the model call, and the non-digest lanes; see [ADR 17](decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md). There is no fallback path any more | Run ordering, failure handling or delivery changes | Changed 2026-12-03 (ADR 17: the summarizer box is now Codex) and not looked at since. Reviewed 2026-10-09: known defect, see below |
 | Delivery | Operators | How does a code change reach the running jobs? | Owner, Actions, registry, Renovate, Key Vault, the runner | Everything that happens during a run — none of this does | The release or deploy procedure changes | Changed 2026-12-03 (ADR 17: the runner gained a second arrow to Key Vault) and not looked at since. Last verified 2026-10-09 |
 | ProductionDeployment | Operators, reviewer | Where does the digest run, and what fails together? | The Azure region, its jobs environment, both storage accounts, and the Cloudflare edge | Key Vault, Log Analytics and alerting; see [deployment architecture](deployment/deployment-architecture.md) | Hosting, placement or failure domains change | Verified 2026-10-09, minor flaw, see below |
@@ -120,19 +120,27 @@ were exported on 2026-12-03 and looked at as downscaled PNGs: every changed
 label and description fits its box and overlaps nothing. That is not a check at
 reading size, so no register row is upgraded.
 
-On 2026-12-03 (ADR 17) the external system Claude became Codex, the Claude API
-retry and Microsoft Entra ID left the model, and the runner gained a second
-arrow to Key Vault for the Codex login. `Landscape`, `Context`, `Security`,
-`DigestRun` and `Delivery` draw those changes and none has been rendered or
-looked at since, so their rows say so and record the last real check.
-`Containers` and `ProductionDeployment` do not draw them and are unchanged.
-Not rendered, so no row is upgraded.
+On 2026-12-04 (ADR 16) the descriptions of ChatGPT, of its arrow to the News
+Site and of the News Site changed again, to name the 6-hour window digests. No
+element or relationship was added or moved. All six views that draw those
+strings were exported the same day and looked at: `Context`,
+`ProductionDeployment` and `DigestRun` whole at about 0.8 scale, and the
+ChatGPT and News Site boxes of `Landscape`, `Containers` and `Security` cropped
+at full export resolution. Every changed description still fits its box in five
+lines and no label overlaps anything new, so the `Context`, `Landscape`,
+`Containers` and `Security` rows are upgraded. The `DigestRun` and
+`ProductionDeployment` rows keep their recorded flaws, which this change does
+not touch.
 
-On 2026-12-04 (ADR 16) the descriptions of ChatGPT and of its arrow to the News
-Site changed again, to name the 6-hour window digests. No element or
-relationship was added or moved. `Context`, `Landscape`, `Containers` and
-`Security` draw those strings and were not re-rendered, so they need `make view`
-and a look; no register row is upgraded.
+ADR 17 (accepted 2026-12-03, merged after that check) turned the external system
+Claude into Codex, took the Claude API retry and Microsoft Entra ID out of the
+model, and gave the runner a second arrow to Key Vault for the Codex login.
+`Landscape`, `Context`, `Security`, `DigestRun` and `Delivery` draw those
+changes and none has been rendered or looked at with them, so their rows say so
+and record the last real check; for the first three that is the 2026-12-04 check
+above, made on the model before this change. `Containers` and
+`ProductionDeployment` do not draw them and are unchanged. Not rendered, so no
+row is upgraded.
 
 ## Decisions
 
@@ -153,7 +161,7 @@ and a look; no register row is upgraded.
 | 13 | [Serve the digest to ChatGPT through an MCP connector](decisions/0013-serve-the-digest-to-chatgpt-through-an-mcp-connector.md) | Accepted 2026-11-22; connector live, scheduled-task use unverified; amended by ADRs 15 and 16 |
 | 14 | [Checkpoint changed chunks instead of full bundles](decisions/0014-checkpoint-changed-chunks-instead-of-full-bundles.md) | Accepted 2026-11-26; released with the default (`bundle`), switching to `objects` is a separate infra change |
 | 15 | [Serve the positions and patreon lanes through the MCP connector](decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md) | Accepted 2026-12-02; live, positions lane observed, patreon lane and ChatGPT read not yet observed |
-| 16 | [Serve the window digests through the MCP connector](decisions/0016-serve-the-window-digests-through-the-mcp-connector.md) | Accepted 2026-12-04; amends ADR 13; not yet deployed, no ChatGPT call to the new tools observed |
+| 16 | [Serve the window digests through the MCP connector](decisions/0016-serve-the-window-digests-through-the-mcp-connector.md) | Accepted 2026-12-04; amends ADR 13; deployed 2026-12-04, no ChatGPT call to the new tools observed yet |
 | 17 | [Summarize with Codex on the ChatGPT subscription login](decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md) | Accepted 2026-12-03; implemented, not deployed yet, no digest summarized by Codex |
 
 New ADRs use [the template](templates/adr.md) and keep the `NNNN-short-title.md`
