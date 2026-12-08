@@ -102,9 +102,8 @@ to day: the Telegram `StringSession` or the X cookie jar stops working
 
 - **Detection:** that collector's own auth-failure handling and the collector's
   failure banner in the digest ([availability.md](availability.md)). A failed
-  collector makes the run exit non-zero, which the `failures` alert is built to
-  catch ([observability-architecture.md](../observability/observability-architecture.md));
-  whether it has caught a real auth failure is not recorded.
+  collector makes the run exit non-zero, and emits a failure signal for Grafana ([observability-architecture.md](../observability/observability-architecture.md));
+  Grafana delivery for a real auth failure has yet to be verified.
 - **Recovery — Telegram:** the owner runs `scripts/telegram_login.py`
   interactively (one-time, from a local machine, never in the container per
   that script's own docstring) and generates a fresh `StringSession`. The new
@@ -134,8 +133,8 @@ to day: the Telegram `StringSession` or the X cookie jar stops working
 Largely out of scope for this document — Azure Key Vault's own availability and
 recovery are Microsoft's responsibility, not this system's. The jobs reference
 the digest Key Vault's secrets through their managed identity; a job that cannot
-resolve them cannot run, which surfaces as failed runs and so as the `failures`
-alert; if no run starts at all, only the missing digest shows it. The vault has purge
+resolve them cannot run. Grafana can detect failed executions or missing
+scheduled work. The vault has purge
 protection and soft delete, but this system has no second copy of the secret
 values: losing one means re-issuing it at the source (a new Telegram session, a
 new token), the same manual re-authentication as scenario 5.

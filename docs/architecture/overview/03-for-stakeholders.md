@@ -46,8 +46,8 @@ their storage, a free-tier website host, and the language model. Every
 summary runs on the owner's existing ChatGPT subscription, a flat fee. No
 per-use path exists.
 
-Neither bill has a hard ceiling. A monthly budget alert tells the owner when
-cloud spend runs high, but it does not stop anything. Summarization
+The owner can track cloud spend against the monthly budget in Azure Cost
+Management. Budget emails are disabled. Summarization
 cannot overspend, because nothing is billed per use. The exposure is the
 subscription's usage limit instead: when it is reached, digests fail until it
 resets, and there is no fallback provider to take over. This is a known,

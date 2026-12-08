@@ -134,7 +134,7 @@ once the owner observed the community doesn't react or reply on Telegram at all
 | The D1 rebuild-from-state path has never been exercised end to end | [TD-002](../risks/technical-debt.md) |
 | `arc_context` has no prune | [TD-001](../risks/technical-debt.md) |
 | Hungarian readers never see the "What changed" delta block | [TD-004](../risks/technical-debt.md) |
-| Azure spend is bounded only by a budget notification, not a cap; summarization has no metered path, and its exposure is the subscription's usage limit | [RISK-004](../risks/architecture-risks.md), [observability-architecture.md](../observability/observability-architecture.md) |
+| The Azure budget provides spend visibility with notifications disabled; summarization has no metered path, and its exposure is the subscription's usage limit | [RISK-004](../risks/architecture-risks.md), [observability-architecture.md](../observability/observability-architecture.md) |
 
 ### Numbers
 

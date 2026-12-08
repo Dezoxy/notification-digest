@@ -107,9 +107,9 @@ RISK-006); the summarization cost exposure (RISK-004) — no metered path exists
 more (every call runs on the flat-fee ChatGPT subscription, ADR 17), so the
 exposure is the subscription's usage limit, not spend, and QA-07 still states
 that no cap is enforced in code; and the lack of a fallback provider
-(RISK-016). Cloud spend is the same shape: a
-monthly budget alert on the resource group notifies the owner and stops
-nothing (RISK-013). Hosting on Azure also adds three things that are designed
+(RISK-016). Azure Cost Management shows the resource-group budget with
+email notifications disabled (RISK-013). Hosting on Azure also adds three
+things that are designed
 but not yet proven in practice: a restore from the backup account (RISK-010),
 a refreshed Codex login stored back to the real vault and a real refusal or
 usage limit from the CLI (RISK-017, RISK-018; digests have been summarized by
