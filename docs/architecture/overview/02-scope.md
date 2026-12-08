@@ -11,8 +11,8 @@
   the public archive that one of those channels is.
 - The Cloudflare Worker in `workers/news-site/`, because it is a delivery
   channel of this system and lives in this repository.
-- The Azure Container Apps jobs, storage, Key Vault and alerts that run the
-  digest in production, declared in `infra/azure/` and deployed by the
+- The production Azure Container Apps jobs and their storage, Key Vault, Log
+  Analytics and budget, declared in `infra/azure/` and deployed by the
   workflows in this repository.
 
 ### Out of scope
@@ -37,7 +37,6 @@ a single region.
   throwaway run; see [environments](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/deployment/environments.md).
 - **No multi-tenancy, no accounts, no login on the public site.** The site
   publishes; it does not authenticate readers.
-- **No on-call, paging or metrics stack.** One e-mail alert, for a failed run,
-  is the whole of it. What failure
-  actually looks like is described honestly in
+- **Operational monitoring.** Grafana on the Mac mini owns job alerting after
+  the cutover. See
   [observability](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/observability/observability-architecture.md).

@@ -36,7 +36,7 @@ self-contained `bundle.tar.gz` and `manifest.json`. The job uploads the bundle
 first, verifies its
 stored size and SHA-256 by streaming readback, then uploads and verifies the
 manifest as the completion marker; a copy without a manifest is not a backup. A
-final failed copy fails the job, and the `failures` alert e-mails the owner
+final failed copy fails the job, and emits a failure signal for Grafana
 ([observability-architecture.md](../observability/observability-architecture.md)).
 The snapshot is a SQLite online backup (`connection.backup`) taken inside a run
 that holds the state lease, so it is consistent without stopping anything.

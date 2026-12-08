@@ -63,7 +63,7 @@ written back stops working, and two copies of one login invalidate each other.
 Option 1. Every model call is one `codex exec` (`digest/codex_cli.py`), pinned
 in the `Dockerfile` and bumped by Renovate. There is no fallback provider: a
 call that fails (usage limit, timeout, refusal, empty output) fails that step,
-the run reports the failure `summarization`, the failure alert fires and the
+the run reports the failure `summarization`, Grafana can evaluate the failure signal and the
 items wait for the next run. Only translation retries, once, on a second model
 and only after a refusal. Translation, verification and context primers stay
 soft-failing steps. The model, timeout and effort are `CODEX_*` settings and

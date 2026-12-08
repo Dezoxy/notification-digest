@@ -118,15 +118,10 @@ this document
 The application emits an exit code (0 success, 1 a collector or delivery leg
 failed, 2 a config error before any work started) and structured JSON log lines
 to stdout, which the Container Apps environment sends to one Log Analytics
-workspace. One alert rule is declared in `infra/azure/` and evaluated every 15
-minutes: `failures` fires on a `cloud_job event=failure`, on a "cloud delivery
-uncertain" log line or on a platform error such as an image-pull failure in the
-last 30 minutes. It is severity 2 and e-mails the owner through an action group.
-Nothing alerts on a job that never starts or skips its slot, except that
-`daytime` reports a `backup` older than 26 hours. A monthly budget on the
-runtime resource group also notifies the owner; it does not cap spending. The
-homelab Loki and Grafana no longer receive this service's logs. In practice, in
-order of what is known to work: the digest doesn't arrive or arrives with a
-visible per-source failure banner, and the alert above should say so when a run
-failed. There is no metrics pipeline, no tracing, and no dashboard for this
-service. See **Observability Architecture**, later in this document.
+workspace. Grafana on the Mac mini queries the workspace for application
+failures, uncertain delivery, platform failures and missing scheduled work.
+The cutover requires a verified notification route and verified rule evaluation
+before Azure Monitor removal. The Azure budget remains visible in Cost
+Management with email disabled.
+A missing digest or a per-source failure banner is also visible in the delivery
+channels. See **Observability Architecture**, later in this document.

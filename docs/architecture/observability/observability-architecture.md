@@ -1,21 +1,13 @@
 ## Observability Architecture
 
-This document is deliberately modest. notification-digest has no metrics
-pipeline, no tracing, and no dashboard defined in this repository —
-`pyproject.toml` pulls in no OpenTelemetry, Prometheus, or APM client of any
-kind. What exists is process exit codes, structured log lines written to stdout,
-a Log Analytics workspace that collects them, and two log-based alerts and a
-budget notification that e-mail the owner. The honest summary, stated plainly
-rather than implied: **a missed or broken run is noticed because an alert
-e-mails the owner, or because the digest does not arrive or arrives with a
-visible failure banner**. On 2026-10-10, the failure alert notified the owner
-after a daytime synthesis exhausted its API fallback budget.
+Container Apps jobs write structured logs to stdout and record their exit
+status. Azure Log Analytics collects the console and platform logs. The
+[cutover runbook](../../azure-migration.md#move-job-alerts-to-grafana)
+defines how Grafana on the Mac mini takes over job alerting. Azure Cost
+Management retains the resource-group budget with its emails disabled.
 
-Until 2026-10-08 the digest ran on a homelab VM and its logs went to journald
-and, if the host shipped them, Loki and Grafana. That path no longer receives
-digest logs. Observability is Azure's now, declared in `infra/azure/` (the
-alerts and budget in `infra/azure/monitoring.tf`); this document explains the
-design and does not copy the queries or thresholds.
+The previous homelab VM ran the jobs until 2026-10-08 and shipped its journal
+to Loki. The production jobs now run in Azure.
 
 ### What exists
 
@@ -46,38 +38,28 @@ that "ANY non-supplementary collector failure must surface as a non-zero exit"
 even on a run that delivers nothing at all (Hacker News is supplementary: its
 failure shows the banner and `run_summary` but does not fail the run), and every
 `run_summary`/`digest_delivery` line is described in the same comments as being
-for the log backend, "not the alert signal itself." That design assumption
-survived the move: the Azure `failures` alert keys off the wrapper's `cloud_job
-event=failure` line and a "cloud delivery uncertain" line, which a failed run
-produces, plus platform errors.
+for the log backend, "not the alert signal itself." The wrapper's
+`cloud_job event=failure` and `cloud delivery uncertain` lines are the
+application signals for Grafana. Platform system logs cover failures before
+the wrapper can report an outcome.
 
 ### Alerts and budget
 
-Both e-mail the owner through one Azure Monitor action group
-([`infra/azure/monitoring.tf`](../../../infra/azure/monitoring.tf)). The alert
-rule is evaluated every 15 minutes at severity 2 and is enabled together with
-the job schedules.
+Grafana is the designated source for job alerts after the cutover. The
+[runbook](../../azure-migration.md#move-job-alerts-to-grafana) lists the job
+signals, notification verification and order of operations. The Mac mini and
+its Azure datasource must be available to evaluate those rules.
 
-| Alert | Fires when | Why it exists |
-|---|---|---|
-| `failures` | In the last 30 minutes, any `cloud_job event=failure`, any "cloud delivery uncertain" line, or a platform error such as an image-pull failure or a crashing container | A run that failed, or a delivery whose outcome is unknown and must be reconciled by hand before it is resent |
-| Monthly budget | Actual spend on the application resource group reaches 80% and 100% of the monthly amount | Early notice of unexpected cost. It does **not** cap spending, and it covers the application resource group only, not the backup or Terraform-backend groups |
+The monthly Azure budget remains visible in Cost Management. Both email
+thresholds are disabled in
+[`infra/azure/monitoring.tf`](../../../infra/azure/monitoring.tf). The budget
+covers the application resource group. The backup and Terraform-backend groups
+have separate costs.
 
-The failure rule declares dimensions for the logical job and failure stage.
-Application logs identify known collection, synthesis and delivery failures,
-with generic categories for unclassified or older logs. Platform failures use
-the resource name to identify the job. These dimensions were deployed and read
-back from Azure on 2026-10-10, and the query was tested against real and
-synthetic logs. A notification received by the owner with the new dimensions
-still needs confirmation. Query validation remains skipped in Terraform because
-the log tables do not exist before the first execution.
-
-A `freshness` rule (no success inside a job's expected window) ran from
-2026-10-09 and was removed in November 2026 to save its monthly fee: in its last
-30 days it fired four times for this service, each about two hours after a
-`failures` alert. On 2026-10-10, `failures` fired after the daytime job failed
-synthesis. The alert later automatically resolved as its rolling condition
-cleared; that does not prove digest recovery.
+The Azure `freshness` rule was removed in November 2026. Its last four
+notifications followed Azure `failures` notifications by about two hours.
+On 2026-10-10, the Azure `failures` rule alerted on a daytime synthesis
+failure. These observations preceded the Grafana cutover.
 
 ### How a failure actually becomes visible
 
@@ -92,11 +74,7 @@ In order of what is actually known to happen, most to least reliable:
 3. **The Container Apps job execution history** and its Log Analytics lines,
    checked by hand, show a failed or skipped run and its log lines (including
    `run_summary`/`digest_delivery`) if the owner goes looking.
-4. **An alert e-mail** from `failures`, as above — observed for a real synthesis
-   failure.
-
-Beyond the digest content, the alerts above are the only mechanism that pushes a
-failure notification to the owner.
+4. **A Grafana notification** after the cutover checks have passed.
 
 ### Gaps — explicitly not covered
 
@@ -111,8 +89,8 @@ failure notification to the owner.
   the job and known stage only.
 - **Skipped slots are quiet.** A cursor-based job that skips a slot because the
   lease was busy exits 0 and logs a `skipped` line; a job that never starts logs
-  nothing. Neither raises an alert, except that `daytime` reports a `backup` older
-  than 26 hours as a failure. The owner notices a missing digest.
+  nothing. Both depend on Grafana's schedule coverage. The `daytime` job
+  reports a `backup` older than 26 hours as a failure.
 - **Log retention is 30 days and quota-bound.** Nothing older than that is
   queryable, and a day over quota loses logs.
 - **Per-collector failures are not surfaced anywhere except the log lines and
@@ -130,7 +108,7 @@ failure notification to the owner.
   login cannot be restored or stored, a failure line with
   `failure_stage=codex_login` (`CodexLoginUnavailable` or
   `CodexLoginNotStored`). A failed model call is the `summarization` failure
-  and the failure alert. Nothing warns before the subscription's usage limit is
+  signal for Grafana. Nothing warns before the subscription's usage limit is
   reached; the first sign is that failure.
 
 ### Where this fits

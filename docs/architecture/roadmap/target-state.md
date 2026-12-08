@@ -71,7 +71,7 @@ is that they remain accepted and unscheduled unless the owner revisits them:
 | Returning execution to the homelab VM | Outside the approved migration; recovery stays within Azure ([ADR 0007](../decisions/0007-run-digest-as-azure-jobs.md)) |
 | A staging environment | [environments.md](../deployment/environments.md) — there is production and a local throwaway run, with no review gate planned between them |
 | Reviving community engagement signals (§11.5) as designed | Rejected on evidence, not deferred — see PLAN.md §9, decision 6. A revival needs new evidence that Telegram engagement actually happens, not an implementation retry |
-| A hard spend cap on Azure, or a metered fallback for summarization | Azure spend is an accepted, unmeasured exposure ([RISK-013](../risks/architecture-risks.md)); a monthly budget notification warns the owner but caps nothing. Summarization has no metered path, by decision ([ADR 0017](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md), [RISK-016](../risks/architecture-risks.md)). Not planned work |
+| A hard spend cap on Azure, or a metered fallback for summarization | Azure spend is an accepted, unmeasured exposure ([RISK-013](../risks/architecture-risks.md)); the monthly Azure budget provides cost visibility with notifications disabled. Summarization has no metered path, by decision ([ADR 0017](../decisions/0017-summarize-with-codex-on-the-chatgpt-subscription-login.md), [RISK-016](../risks/architecture-risks.md)). Not planned work |
 
 A target-state document with no "not doing" section invites scope creep from
 every direction — there isn't one missing here because PLAN.md itself already

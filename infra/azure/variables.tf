@@ -163,7 +163,7 @@ variable "codex_auth_secret_name" {
 
 variable "alert_email" {
   type        = string
-  description = "Owner email for Azure failures, missed schedules and budget notifications."
+  description = "Recipient retained in the disabled Azure budget notification blocks."
   validation {
     condition     = can(regex("^[^@ ]+@[^@ ]+\\.[^@ ]+$", var.alert_email))
     error_message = "Supply an alert recipient email."

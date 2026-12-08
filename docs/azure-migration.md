@@ -659,8 +659,9 @@ There is no fallback provider. What the log shows:
 | `error_type=CodexLoginNotStored failure_stage=codex_login` | A refreshed login was lost. The next job will most likely need a new one. |
 | `codex usage: model=... input_tokens=... output_tokens=...` | One call's token counts. The subscription reports no cost. |
 
-The first, second and sixth are `cloud_job event=failure` lines or lead to one,
-so the existing failure alert fires. A job killed by the platform timeout after
+The login read and write errors emit `cloud_job event=failure`. An auth or
+usage-limit error from the CLI can lead to a summarization failure. A job
+killed by the platform timeout after
 the CLI refreshed the login, and before the store, also loses that refresh.
 
 This login is a credential for the whole ChatGPT account, not only for model
@@ -1051,8 +1052,8 @@ Platform retries are disabled. A job waits at most ten minutes for the shared
 lease. Cursor jobs (`daytime`, `overnight`, `evening`, `positions`, `patreon`,
 `relay`) skip with a structured log and successful exit when startup is more
 than ten minutes late or contention exhausts the wait; the next cursor run can
-collect missed input. Investigate repeated skips by hand: no alert detects
-missing successful work (the freshness rule was removed in November 2026).
+collect missed input. Investigate repeated skips and check coverage against the
+Grafana schedule rules in [the cutover procedure](#move-job-alerts-to-grafana).
 Daily, weekly and backup remain hard failures for these conditions and require
 an explicit catch-up slot.
 
@@ -1212,21 +1213,55 @@ from this **separate account**, not merely a second namespace in runtime storage
 
 ## Alerts, cost and residency
 
-Two log rules evaluate every 15 minutes: failures/uncertain delivery
-and missing successful runs. Failures split by logical `Job` and `FailureStage`,
-so the alert context identifies the affected job and stage. Window jobs report
-`collection`, `summarization` or `delivery`; known synthesis failures in aggregate
-jobs also report `summarization`. Watchdog failures report `lease` or `runtime`,
-entrypoint exceptions report `entrypoint`, and platform system errors report
-`platform`. Unclassified and older application logs use `application`. Resource
-names supply the job when a log has no `job=` field. Each failing job/stage pair
-can produce its own alert. There is no freshness rule (removed in November 2026):
-a job that never starts, or skips its slot, raises no alert. The exception is
-`backup`: `daytime` logs `failure_stage=backup_stale` when the last one is over 26
-hours old. Pilot validation must confirm actual table columns,
-system error reasons and notification routing. Alerts stay disabled with
-schedules. The Log Analytics quota can drop logs if exceeded; monitor quota
-and tune before accepting the alerting evidence.
+### Move job alerts to Grafana
+
+Azure Log Analytics continues to ingest the Container Apps console and system
+logs in West Europe. Grafana on the Mac mini evaluates job alerts from those
+logs. The cutover also disables the 80% and 100% Azure budget emails while
+keeping the budget available in Azure Cost Management.
+
+Before removing the Azure Monitor rule, verify Grafana can query real
+production rows for every job and can route firing and recovery notifications
+to the intended contact. Cover these signals:
+
+- Application failures from `cloud_job event=failure`, grouped by logical job
+  and `failure_stage`. Include Codex login, summarization, delivery and the
+  `backup_stale` event (reported by `daytime` after 26 hours).
+- Uncertain delivery from `cloud delivery uncertain`. Check the destination and
+  durable slot state before any replay.
+- Azure platform failures from system events of type `Error` or reasons
+  `ContainerCrashing`, `ErrImagePull`, `ImagePullBackOff` or
+  `JobExecutionFailed`. Verify the actual workspace schema and use the job
+  resource name when a line has no `job=` field.
+- Missing scheduled work, measured against each job's UTC cron and execution
+  grace period. A lease-contention or late-start skip is a diagnostic signal.
+  A completed slot can be reported again as `already_completed`, so use the
+  slot identifier and distinguish completed work from skipped or `not_due`
+  events. Route datasource errors separately from a quiet result in a failure
+  query.
+
+Use a historical failure and a controlled notification test to confirm job
+labels, routing and timing without breaking a production job. Confirm clean
+runs stay quiet, ingestion still works and Grafana evaluates on schedule.
+Keep Azure failure notifications active until these checks pass. The Log
+Analytics daily quota can drop logs, and the Mac mini must be up to evaluate
+rules and send notifications.
+
+Then review a saved plan privately with the existing remote backend. For this
+change the planned actions should be deleting
+`azurerm_monitor_scheduled_query_rules_alert_v2.digest["failures"]` and
+`azurerm_monitor_action_group.owner`, and updating
+`azurerm_consumption_budget_resource_group.digest` in place to disable both
+notification thresholds. Reject a plan with unrelated changes. This public
+repository's deployment workflow prints and uploads raw plan data. Review
+the plan in a private operator session because the prior action group state
+contains the recipient address.
+Apply the reviewed plan after explicit approval and verify the Azure rule and
+action group are gone, Grafana still evaluates the job rules, and the jobs,
+log ingestion and Azure budget remain in place with both notifications
+disabled. The existing email input stays in the disabled notification blocks.
+If Grafana coverage fails after the cutover, restore the previous Terraform
+configuration and review a new plan before applying it.
 
 The pre-migration estimate was approximately $1–2/month including alerts with
 available Container Apps grants; reserve $5 for a pilot. Durability checkpoints
@@ -1246,8 +1281,9 @@ deletion retains removed runtime objects for 3 extra days (cut from 14 on
 and seven daily backups bound
 ordinary live history. Recalculate transfers, writes, retained bytes, boot time
 and logs after the pilot. The monthly budget defaults to 5 **billing-currency
-units** for the **app resource group only**, sends alerts at 80/100%, and does
-not cap spending. The separate backup and backend groups are outside that budget.
+units** for the **app resource group only** and tracks spending in Cost
+Management with the 80% and 100% email notifications disabled. The separate
+backup and backend groups are outside that budget.
 Reconcile all three groups, including vault operations and backup versions, when
 measuring total monthly hosting cost. Subscription fees
 remain separate. Dedicated-vault, backup-account and backend-storage costs belong in actual
