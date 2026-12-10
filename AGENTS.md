@@ -6,7 +6,7 @@ X/Twitter notifications (twifork — a maintained twikit fork that still imports
 as `twikit` — cookie session, unofficial API, ToS risk accepted by the owner),
 plus RSS/Polymarket/Hacker News collectors, tracks state in SQLite,
 summarizes new items with the Codex CLI headless (`codex exec`, on the owner's
-ChatGPT subscription, with no fallback provider), and
+ChatGPT subscription, with an opt-in allowance-only API fallback for English windows), and
 delivers a structured digest with deep links. Two lanes run outside that cascade on their
 own schedules and into their own Telegram topics: `patreon` (one paid post per
 message) and `positions` (the tracked-project tracker, silent when nothing

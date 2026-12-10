@@ -145,6 +145,7 @@ class Config:
     archive_dir: str = "./archive"
     codex_timeout_seconds: int = 300
     codex_effort: str = "high"
+    window_api_key: str | None = field(default=None, repr=False)
     # Hungarian translation step (digest/translate.py), run after summarize()
     # succeeds -- a soft-failing production step, never a delivery channel of
     # its own (see translate_digest's docstring). Parsed like x_enabled/
@@ -741,6 +742,11 @@ class Config:
             archive_dir=archive_dir,
             codex_timeout_seconds=codex_timeout_seconds,
             codex_effort=codex_effort,
+            window_api_key=(
+                os.getenv("OPENAI_API_KEY")
+                if _parse_bool(os.getenv("WINDOW_API_FALLBACK_ENABLED", "false"))
+                else None
+            ),
             translate_hu_enabled=translate_hu_enabled,
             translate_model=translate_model,
             translate_model_fallback=translate_model_fallback,

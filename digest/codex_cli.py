@@ -46,7 +46,18 @@ _MODEL_ID_RE = re.compile(r"^gpt-[a-z0-9][a-z0-9.-]*$")
 # Observed against codex-cli 0.172.0: a missing login is "unexpected status 401
 # Unauthorized". The usage-limit and refusal wordings are not yet observed.
 _AUTH_RE = re.compile(r"\b401\b|unauthorized|logged out|sign in again|refresh token", re.I)
-_USAGE_LIMIT_RE = re.compile(r"usage limit|rate limit|quota|\b429\b", re.I)
+# Whole messages from codex-rs/protocol/src/error.rs at rust-v0.174.0.
+# Accept fixed personal-plan copy and reset timestamps, never arbitrary promo text.
+_RESET_TIME = (
+    r"(?:(?:[A-Z][a-z]{2}) [0-9]{1,2}(?:st|nd|rd|th), [0-9]{4} )?[0-9]{1,2}:[0-9]{2} [AP]M"
+)
+_USAGE_LIMIT_RE = re.compile(
+    r"you(?:['’]ve| have) hit your usage limit[.!]?"
+    r"(?: (?:upgrade to pro \(https://chatgpt\.com/explore/pro\), )?"
+    r"visit https://chatgpt\.com/settings/usage to purchase more credits or)?"
+    rf"(?: (?:please )?try again (?:later|at {_RESET_TIME})[.!]?)?",
+    re.I,
+)
 _REFUSAL_RE = re.compile(r"flagged|usage polic|content polic|safety", re.I)
 
 
@@ -129,6 +140,7 @@ def parse_events(stdout: str) -> tuple[CodexResult | None, str | None, dict | No
     error: str | None = None
     usage: dict | None = None
     completed = False
+    ambiguous_error = False
     urls: dict[str, None] = {}
     for line in stdout.splitlines():
         try:
@@ -147,10 +159,16 @@ def parse_events(stdout: str) -> tuple[CodexResult | None, str | None, dict | No
         elif kind == "turn.completed":
             completed = True
             usage = event.get("usage") if isinstance(event.get("usage"), dict) else None
+        elif kind == "error":
+            message = event.get("message")
+            if not isinstance(message, str) or not _USAGE_LIMIT_RE.fullmatch(message.strip()):
+                ambiguous_error = True
         elif kind == "turn.failed":
             failure = event.get("error")
             message = failure.get("message") if isinstance(failure, dict) else None
-            error = str(message or "turn failed")
+            error = "multiple turn failures" if error else str(message or "turn failed")
+    if ambiguous_error and error and _USAGE_LIMIT_RE.fullmatch(error.strip()):
+        error = "ambiguous turn failure"
     if error is not None or not completed or text is None or not text.strip():
         return None, error, usage
     return CodexResult(text=text.strip(), opened_urls=tuple(urls)), None, usage
@@ -160,11 +178,12 @@ def _failure_reason(returncode: int, error: str | None) -> str:
     if error:
         for reason, pattern in (
             ("auth", _AUTH_RE),
-            ("usage_limit", _USAGE_LIMIT_RE),
             ("refusal", _REFUSAL_RE),
         ):
             if pattern.search(error):
                 return reason
+        if _USAGE_LIMIT_RE.fullmatch(error.strip()):
+            return "usage_limit"
     return "cli_exit" if returncode != 0 else "cli_error" if error else "no_output"
 
 

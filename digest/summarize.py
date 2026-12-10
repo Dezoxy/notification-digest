@@ -61,6 +61,10 @@ class SummarizeError(Exception):
     """
 
 
+class AllowanceExhausted(SummarizeError):
+    """Codex positively identified an exhausted subscription allowance."""
+
+
 class SafeguardsRefusalError(SummarizeError):
     """Raised when the model call failed because the provider refused the content.
 
@@ -574,6 +578,8 @@ def run_codex(prompt: str, model: str, timeout_seconds: int, effort: str) -> str
     try:
         return run_exec(prompt, model, timeout_seconds, effort, codex_subprocess_env()).text
     except CodexError as exc:
+        if exc.reason == "usage_limit":
+            raise AllowanceExhausted(str(exc)) from None
         error = SafeguardsRefusalError if exc.reason == "refusal" else SummarizeError
         raise error(str(exc)) from None
 
@@ -583,10 +589,8 @@ class ModelRun:
     """Which model produced a `run_model` call's output, and at what effort.
 
     Persisted with each digest (digest/state.py's `create_digest`'s
-    `provenance` column) and shown on the site. `fallback` is part of that
-    stored shape: it was True when a Claude API model served the call after
-    the primary failed. That chain was removed with the move to Codex, so new
-    rows always store False; rows written before the move keep their value.
+    `provenance` column) and shown on the site. Paid window attempts set
+    `fallback` when they supply the accepted output.
     """
 
     model: str
@@ -2182,6 +2186,7 @@ def summarize(
     timeout_seconds: int,
     effort: str,
     recent_arcs: str = "",
+    fallback: Callable[[str], tuple[str, ModelRun]] | None = None,
 ) -> tuple[str, list[dict[str, str]], list[dict[str, str]], ModelRun]:
     """Build the prompt, run it through Codex, validate and repair the
     contract, and deterministically prepend the collector-failure banner.
@@ -2276,12 +2281,18 @@ def summarize(
     (validated) model output unchanged.
     """
     prompt = build_prompt(items, failed_sources, recent_coverage, recent_arcs)
-    output, model_run = run_model(
-        primary=lambda: run_codex(prompt, model, timeout_seconds, effort),
-        primary_model=model,
-        primary_effort=effort,
-        validate=validate_output,
-    )
+    try:
+        output, model_run = run_model(
+            primary=lambda: run_codex(prompt, model, timeout_seconds, effort),
+            primary_model=model,
+            primary_effort=effort,
+            validate=validate_output,
+        )
+    except AllowanceExhausted:
+        if fallback is None:
+            raise
+        output, model_run = fallback(prompt)
+        validate_output(output)
     # extract_arc_keys and extract_deltas both run FIRST, before
     # validate_output or any other pass: see this function's own docstring
     # for why this exact position is the single choke point both the
