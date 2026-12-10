@@ -4,7 +4,7 @@
 # The existing VM uses Ansible; Azure Jobs use the app-owned infrastructure.
 # `docker build .` / `docker compose build` here are for local dev only.
 
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node-runtime
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS node-runtime
 
 FROM python:3.14-slim-bookworm
 
