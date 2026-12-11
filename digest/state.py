@@ -401,7 +401,7 @@ def connect(db_path: str) -> sqlite3.Connection:
 #
 # Version 9 (connector lanes): adds `digests.connector_pending` -- see
 # `_migrate_add_connector_pending_column` and init_db's `if version < 9:` step.
-_LATEST_SCHEMA_VERSION = 9
+_LATEST_SCHEMA_VERSION = 10
 
 
 def init_db(conn: sqlite3.Connection) -> None:
@@ -557,6 +557,13 @@ def init_db(conn: sqlite3.Connection) -> None:
 
     if version < 9:
         _migrate_add_connector_pending_column(conn)
+
+    if version < 10:
+        conn.execute("""CREATE TABLE IF NOT EXISTS window_api_reservations (
+            job TEXT NOT NULL, slot TEXT NOT NULL, attempt_day TEXT NOT NULL,
+            reserved_cents INTEGER NOT NULL CHECK(reserved_cents > 0),
+            PRIMARY KEY(job, slot)
+        )""")
 
     conn.execute(f"PRAGMA user_version = {_LATEST_SCHEMA_VERSION}")
     conn.commit()

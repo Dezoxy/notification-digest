@@ -200,7 +200,7 @@ def test_migration_adds_the_column_to_an_old_schema_db(tmp_path):
 
     columns = {r[1]: r for r in conn.execute("PRAGMA table_info(digests)").fetchall()}
     assert columns["connector_pending"][4] == "0"  # DEFAULT 0
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
 
 
 def test_pending_functions_roundtrip(tmp_path):

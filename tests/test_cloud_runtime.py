@@ -1,10 +1,11 @@
 """Offline failure injection for cloud execution and publication boundaries."""
 
+import json
 import sqlite3
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -496,11 +497,12 @@ def test_failed_work_retains_checkpoint_but_does_not_complete_slot(tmp_path, mon
 def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
     tmp_path, monkeypatch, caplog
 ):
-    from digest import main
-    from digest.summarize import ModelRun, SummarizeError
+    from digest import main, window_api
+    from digest.codex_cli import CodexError
 
     cfg = replace(
         _config(),
+        window_api_key="fixture",
         email_enabled=False,
         site_publish_url="https://site.example/ingest",
         site_ingest_key="mock",
@@ -530,36 +532,52 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
         fetched_at=datetime.now(UTC).isoformat(),
     )
     body = "**TL;DR:** A recovered story.\n\n## Updates\n\nA collected story."
-    summarize = Mock(
+    primary = Mock(
         side_effect=[
-            SummarizeError("fallback budget exhausted"),
-            (body, {}, [], ModelRun("claude-sonnet-5-5", "high", True)),
+            CodexError(reason, "fixture")
+            for reason in ("cli_exit", "usage_limit", "usage_limit", "usage_limit", "usage_limit")
         ]
     )
-    monkeypatch.setattr(main, "summarize", summarize)
+    monkeypatch.setattr("digest.summarize.run_exec", primary)
+    api = Mock(side_effect=[TimeoutError(), body])
+
+    def complete(key, prompt, timeout):
+        assert prompt == primary.call_args.args[0]
+        assert (
+            durable.execute(
+                "SELECT COUNT(*) FROM window_api_reservations WHERE attempt_day = ?",
+                (datetime.now(UTC).date().isoformat(),),
+            ).fetchone()[0]
+            == api.call_count + 1
+        )
+        return api()
+
+    monkeypatch.setattr(window_api, "_complete", complete)
     monkeypatch.setattr(main, "archive", Mock())
     site, telegram = Mock(), Mock()
     monkeypatch.setattr(deliver, "publish_to_site", site)
     monkeypatch.setattr(deliver, "send_telegram_tldr", telegram)
 
-    def dispatch(job, config):
-        db = connect(config.state_db_path)
-        try:
-            commit_new_items(db, [item], {("telegram", "1"): "1"})
-            return main._deliver(db, config, [])
-        finally:
-            db.close()
-
-    dispatch_mock = Mock(side_effect=dispatch)
-    monkeypatch.setattr("digest.cloud_run._dispatch", dispatch_mock)
+    client = Mock()
+    client.is_connected.return_value = False
+    monkeypatch.setattr(main, "TelegramClient", Mock(return_value=client))
+    monkeypatch.setattr(main, "StringSession", Mock())
+    monkeypatch.setattr(main, "_client_ready", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        main.telegram_collector,
+        "collect",
+        AsyncMock(
+            return_value=main.CollectResult(items=[item], cursor_updates={("telegram", "1"): "1"})
+        ),
+    )
     missed = datetime(2026, 7, 5, 12, tzinfo=UTC)
     slot = scheduled_slot("daytime", missed + timedelta(hours=1), catch_up_slot=missed)
     caplog.set_level("INFO")
     try:
         assert run_job("daytime", cloud, cfg, slot, state) is False
-        assert durable.execute(
-            "SELECT count(*) FROM items WHERE digest_id IS NULL"
-        ).fetchone()[0] == 1
+        assert (
+            durable.execute("SELECT count(*) FROM items WHERE digest_id IS NULL").fetchone()[0] == 1
+        )
         assert durable.execute("SELECT count(*) FROM digests").fetchone()[0] == 0
         assert get_cursors(durable, "telegram") == {"1": "1"}
         assert not cloud_slot_completed(durable, "daytime", slot)
@@ -567,11 +585,19 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
         site.assert_not_called()
         telegram.assert_not_called()
 
+        api.assert_not_called()
+        assert run_job("daytime", cloud, replace(cfg, window_api_key=None), slot, state) is False
+        api.assert_not_called()
+        assert run_job("daytime", cloud, cfg, slot, state) is False
+        # Restore after an ambiguous send. The same edition stays consumed.
+        assert run_job("daytime", cloud, cfg, slot, state) is False
+        assert api.call_count == 1
+        slot = scheduled_slot("daytime", missed + timedelta(days=1))
         assert run_job("daytime", cloud, cfg, slot, state) is True
         assert durable.execute("SELECT count(*) FROM items").fetchone()[0] == 1
-        assert durable.execute(
-            "SELECT count(*) FROM items WHERE digest_id IS NULL"
-        ).fetchone()[0] == 0
+        assert (
+            durable.execute("SELECT count(*) FROM items WHERE digest_id IS NULL").fetchone()[0] == 0
+        )
         digest_id, site_done, telegram_done = durable.execute(
             "SELECT id, site_published, telegram_sent FROM digests"
         ).fetchone()
@@ -580,8 +606,14 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
         assert cloud_slot_completed(durable, "daytime", slot)
 
         assert run_job("daytime", cloud, cfg, slot, state) is True
-        assert dispatch_mock.call_count == 2
-        assert summarize.call_count == 2
+        assert primary.call_count == 5
+        assert api.call_count == 2
+        provenance = json.loads(durable.execute("SELECT provenance FROM digests").fetchone()[0])
+        assert provenance["summarize"] == {
+            "model": window_api.MODEL,
+            "effort": "none",
+            "fallback": True,
+        }
         site.assert_called_once()
         telegram.assert_called_once()
     finally:
@@ -704,3 +736,52 @@ def test_daytime_reports_a_stale_backup_without_failing(
     assert (line in caplog.text) is alerts
     if alerts:
         assert "failure_stage=backup_stale" in caplog.text
+
+
+def test_window_budget_is_shared_across_jobs_and_checkpoint_is_required(conn, monkeypatch):
+    from digest import window_api
+    from digest.summarize import SummarizeError
+
+    api = Mock(return_value="body")
+    monkeypatch.setattr(window_api, "_complete", api)
+    cfg = replace(_config(), window_api_key="fixture")
+    for job in ("daytime", "evening"):
+        with cloud_execution(CloudHooks(Mock(), Mock(), window_slot=(job, "slot"))):
+            window_api.window_fallback(conn, cfg, "input")
+    with cloud_execution(CloudHooks(Mock(), Mock(), window_slot=("overnight", "slot"))):
+        with pytest.raises(SummarizeError, match="budget"):
+            window_api.window_fallback(conn, cfg, "input")
+    assert api.call_count == 2
+
+    conn.execute("UPDATE window_api_reservations SET attempt_day = '2026-01-01'")
+    conn.commit()
+    hooks = CloudHooks(Mock(), Mock(side_effect=RuntimeError), window_slot=("overnight", "slot"))
+    with cloud_execution(hooks), pytest.raises(CloudSafetyError):
+        window_api.window_fallback(conn, cfg, "input")
+    assert api.call_count == 2
+
+
+def test_window_api_wire_request_uses_pinned_standard_text_model(monkeypatch):
+    from digest import window_api
+
+    client = Mock()
+    response = client.getresponse.return_value
+    response.status = 200
+    response.read.return_value = (
+        b'{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}'
+    )
+    factory = Mock(return_value=client)
+    monkeypatch.setattr(window_api, "HTTPSConnection", factory)
+    prompt = "Exact input \u2603\n"
+    assert window_api._complete("fixture", prompt, 30) == "ok"
+    factory.assert_called_once_with("api.openai.com", timeout=30)
+    assert client.request.call_count == 1
+    assert client.request.call_args.args == ("POST", "/v1/chat/completions")
+    assert json.loads(client.request.call_args.kwargs["body"]) == {
+        "model": window_api.MODEL,
+        "service_tier": "default",
+        "store": False,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_completion_tokens": 8192,
+    }
+    client.close.assert_called_once()

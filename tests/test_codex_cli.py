@@ -270,9 +270,19 @@ def test_run_exec_timeout_raises_codex_error(monkeypatch):
         (1, "unexpected status 401 Unauthorized: Missing bearer", "auth"),
         (1, "Your refresh token was already used", "auth"),
         (1, "You've hit your usage limit", "usage_limit"),
-        (1, "unexpected status 429 Too Many Requests", "usage_limit"),
+        (1, "You’ve hit your usage limit. Try again at Dec 11th, 2026 1:35 AM.", "usage_limit"),
+        (
+            1,
+            "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage "
+            "to purchase more credits or try again later.",
+            "usage_limit",
+        ),
+        (1, "unexpected status 429 Too Many Requests", "cli_exit"),
         (1, "This request was flagged as a possible usage policy violation", "refusal"),
         (1, "The 'gpt-6.2-terra' model is not supported", "cli_exit"),
+        (1, "Usage policy violation: you have hit your usage limit", "refusal"),
+        (1, "quota service timed out", "cli_exit"),
+        (1, "401: You have hit your usage limit", "auth"),
         (0, "stream closed", "cli_error"),
     ],
 )
@@ -319,3 +329,16 @@ def test_run_exec_error_never_quotes_cli_output_or_the_prompt(monkeypatch):
     assert "SECRET" not in message
     assert f"{len(stdout)} chars" in message
     assert f"{len('SECRET-STDERR')} chars" in message
+
+
+def test_mixed_error_events_cannot_authorize_a_paid_attempt(monkeypatch):
+    stdout = _jsonl(
+        {"type": "error", "message": "content policy refusal"},
+        {"type": "turn.failed", "error": {"message": "You've hit your usage limit"}},
+    )
+    monkeypatch.setattr(
+        codex_cli.subprocess, "run", lambda *a, **k: _completed(returncode=1, stdout=stdout)
+    )
+    with pytest.raises(CodexError) as excinfo:
+        run_exec("prompt", "gpt-6.2-sol", 30, "high", {})
+    assert excinfo.value.reason == "cli_exit"

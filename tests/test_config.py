@@ -1301,3 +1301,14 @@ def test_cloud_config_login_needs_an_absolute_codex_home(monkeypatch, codex_home
 
     with pytest.raises(ConfigError, match="CODEX_HOME must be absolute"):
         CloudConfig.from_env()
+
+
+def test_window_api_key_requires_opt_in_and_is_redacted(monkeypatch):
+    _set_base_env(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "private-test-value")
+    monkeypatch.delenv("WINDOW_API_FALLBACK_ENABLED", raising=False)
+    assert Config.from_env().window_api_key is None
+    monkeypatch.setenv("WINDOW_API_FALLBACK_ENABLED", "true")
+    config = Config.from_env()
+    assert config.window_api_key == "private-test-value"
+    assert "private-test-value" not in repr(config)

@@ -291,7 +291,12 @@ def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudSt
         # Upgrade once before installing hooks, then persist the complete schema.
         init_db(conn)
         with cloud_context.cloud_execution(
-            cloud_context.CloudHooks(watchdog.guard, state.checkpoint, failures.append)
+            cloud_context.CloudHooks(
+                watchdog.guard,
+                state.checkpoint,
+                failures.append,
+                (job, slot) if job in {"daytime", "overnight", "evening"} else None,
+            )
         ):
             cloud_context.checkpoint(conn)
             if job == _BACKUP_CHECK_JOB:
