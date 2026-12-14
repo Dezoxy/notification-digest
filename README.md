@@ -159,10 +159,24 @@ opt-in OpenAI API path for English window summaries in leased cloud jobs.
 It requires both `WINDOW_API_FALLBACK_ENABLED=true` and `OPENAI_API_KEY`.
 Terraform prohibits injecting that key into the deployed jobs (ADR 17).
 
-Before sending the same prompt, the job checkpoints a permanent $0.50
-reservation against the attempt's UTC date. All jobs share a $1 daily budget.
-A timeout consumes the reservation and a retry of that scheduled window cannot
-make another paid call. A failed summary leaves its items queued.
+Only daytime, evening and overnight can use the fallback. It requires the
+same model and effort as the subscription window (`gpt-6.2-sol`, `high`).
+A change to either blocks the attempt pending pricing review. The API gets
+the original prompt, including source content, with storage disabled
+(`store: false`). Prompts over 280,000 UTF-8 bytes stay queued intact.
+The 16,384 completion tokens include reasoning. At the [published standard
+rates](https://developers.openai.com/api/docs/models/gpt-6.2-sol), even
+long-context pricing fits the $5 reservation. Recheck rates before activation.
+
+All three jobs share one $5 reservation per UTC day of the attempt. This
+is a local allowance, not a provider billing limit. The job checkpoints
+the reservation before sending. A timeout consumes the slot permanently
+in that state and a failed summary leaves its items queued. Restoring
+an older backup can lose reservations. Keep the fallback disabled during
+recovery until prior attempts are reconciled. The first enabled window
+job upgrades SQLite from v9 to v10. Disabling it retains v10, so after
+activation roll back only to a v10-aware image.
+
 The separate subscription translation pass can retry once
 on `TRANSLATE_MODEL_FALLBACK` when the model refuses. `codex exec` runs a
 coding agent, so every call is locked down in `digest/codex_cli.py`: read-only

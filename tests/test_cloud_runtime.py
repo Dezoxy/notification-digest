@@ -534,21 +534,25 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
     body = "**TL;DR:** A recovered story.\n\n## Updates\n\nA collected story."
     primary = Mock(
         side_effect=[
-            CodexError(reason, "fixture")
+            CodexError(reason, "fixture", allowance_exhausted=reason == "usage_limit")
             for reason in ("cli_exit", "usage_limit", "usage_limit", "usage_limit", "usage_limit")
         ]
     )
     monkeypatch.setattr("digest.summarize.run_exec", primary)
     api = Mock(side_effect=[TimeoutError(), body])
 
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 7, 5, 12, tzinfo=UTC)
+    monkeypatch.setattr(window_api, "datetime", clock)
+
     def complete(key, prompt, timeout):
         assert prompt == primary.call_args.args[0]
         assert (
             durable.execute(
                 "SELECT COUNT(*) FROM window_api_reservations WHERE attempt_day = ?",
-                (datetime.now(UTC).date().isoformat(),),
+                (clock.now(UTC).date().isoformat(),),
             ).fetchone()[0]
-            == api.call_count + 1
+            == 1
         )
         return api()
 
@@ -589,7 +593,8 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
         assert run_job("daytime", cloud, replace(cfg, window_api_key=None), slot, state) is False
         api.assert_not_called()
         assert run_job("daytime", cloud, cfg, slot, state) is False
-        # Restore after an ambiguous send. The same edition stays consumed.
+        # Restoring on the next UTC day must still block the same edition.
+        clock.now.return_value += timedelta(days=1)
         assert run_job("daytime", cloud, cfg, slot, state) is False
         assert api.call_count == 1
         slot = scheduled_slot("daytime", missed + timedelta(days=1))
@@ -611,7 +616,7 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
         provenance = json.loads(durable.execute("SELECT provenance FROM digests").fetchone()[0])
         assert provenance["summarize"] == {
             "model": window_api.MODEL,
-            "effort": "none",
+            "effort": "high",
             "fallback": True,
         }
         site.assert_called_once()
@@ -742,23 +747,53 @@ def test_window_budget_is_shared_across_jobs_and_checkpoint_is_required(conn, mo
     from digest import window_api
     from digest.summarize import SummarizeError
 
+    init_db(conn, window_api=True)
     api = Mock(return_value="body")
     monkeypatch.setattr(window_api, "_complete", api)
     cfg = replace(_config(), window_api_key="fixture")
-    for job in ("daytime", "evening"):
+    with cloud_execution(CloudHooks(Mock(), Mock(), window_slot=("daytime", "slot"))):
+        with pytest.raises(SummarizeError, match="byte limit"):
+            window_api.window_fallback(conn, cfg, "é" * 140_001)
+        for override in ({"codex_model": "gpt-other"}, {"codex_effort": "low"}):
+            with pytest.raises(SummarizeError, match="pricing"):
+                window_api.window_fallback(conn, replace(cfg, **override), "input")
+        window_api.window_fallback(conn, cfg, "é" * 140_000)
+    assert conn.execute("SELECT reserved_cents FROM window_api_reservations").fetchone()[0] == 500
+    for job in ("evening", "overnight"):
         with cloud_execution(CloudHooks(Mock(), Mock(), window_slot=(job, "slot"))):
-            window_api.window_fallback(conn, cfg, "input")
-    with cloud_execution(CloudHooks(Mock(), Mock(), window_slot=("overnight", "slot"))):
-        with pytest.raises(SummarizeError, match="budget"):
-            window_api.window_fallback(conn, cfg, "input")
-    assert api.call_count == 2
+            with pytest.raises(SummarizeError, match="budget"):
+                window_api.window_fallback(conn, cfg, "input")
+    assert api.call_count == 1
 
-    conn.execute("UPDATE window_api_reservations SET attempt_day = '2026-01-01'")
+    conn.execute("UPDATE window_api_reservations SET attempt_day = '2000-01-01'")
     conn.commit()
     hooks = CloudHooks(Mock(), Mock(side_effect=RuntimeError), window_slot=("overnight", "slot"))
     with cloud_execution(hooks), pytest.raises(CloudSafetyError):
         window_api.window_fallback(conn, cfg, "input")
-    assert api.call_count == 2
+    assert api.call_count == 1
+
+
+@pytest.mark.parametrize("status,reason", [(429, "HTTP 429"), (200, "invalid response")])
+def test_window_api_failure_suppresses_private_response(conn, monkeypatch, status, reason):
+    from digest import window_api
+    from digest.summarize import SummarizeError
+
+    init_db(conn, window_api=True)
+    client = Mock()
+    response = client.getresponse.return_value
+    response.status = status
+    response.read.return_value = (
+        b'{"choices":[{"finish_reason":"length","message":{"content":"private"}}]}'
+    )
+    monkeypatch.setattr(window_api, "HTTPSConnection", Mock(return_value=client))
+    with cloud_execution(CloudHooks(Mock(), Mock(), window_slot=("daytime", "slot"))):
+        with pytest.raises(SummarizeError, match=reason) as exc:
+            window_api.window_fallback(
+                conn, replace(_config(), window_api_key="fixture"), "private"
+            )
+    assert "private" not in str(exc.value)
+    client.request.assert_called_once()
+    client.close.assert_called_once()
 
 
 def test_window_api_wire_request_uses_pinned_standard_text_model(monkeypatch):
@@ -778,10 +813,11 @@ def test_window_api_wire_request_uses_pinned_standard_text_model(monkeypatch):
     assert client.request.call_count == 1
     assert client.request.call_args.args == ("POST", "/v1/chat/completions")
     assert json.loads(client.request.call_args.kwargs["body"]) == {
-        "model": window_api.MODEL,
+        "model": "gpt-6.2-sol",
         "service_tier": "default",
         "store": False,
         "messages": [{"role": "user", "content": prompt}],
-        "max_completion_tokens": 8192,
+        "max_completion_tokens": 16384,
+        "reasoning_effort": "high",
     }
     client.close.assert_called_once()

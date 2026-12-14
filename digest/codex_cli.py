@@ -43,34 +43,39 @@ DISABLED_FEATURES = (
 _MODEL_ID_RE = re.compile(r"^gpt-[a-z0-9][a-z0-9.-]*$")
 
 # Matched against the CLI's own failure message, which is never logged.
-# Observed against codex-cli 0.172.0: a missing login is "unexpected status 401
-# Unauthorized". The usage-limit and refusal wordings are not yet observed.
 _AUTH_RE = re.compile(r"\b401\b|unauthorized|logged out|sign in again|refresh token", re.I)
-# Whole messages from codex-rs/protocol/src/error.rs at rust-v0.174.0.
-# Accept fixed personal-plan copy and reset timestamps, never arbitrary promo text.
-_RESET_TIME = (
-    r"(?:(?:[A-Z][a-z]{2}) [0-9]{1,2}(?:st|nd|rd|th), [0-9]{4} )?[0-9]{1,2}:[0-9]{2} [AP]M"
-)
-_USAGE_LIMIT_RE = re.compile(
-    r"you(?:['’]ve| have) hit your usage limit[.!]?"
-    r"(?: (?:upgrade to pro \(https://chatgpt\.com/explore/pro\), )?"
-    r"visit https://chatgpt\.com/settings/usage to purchase more credits or)?"
-    rf"(?: (?:please )?try again (?:later|at {_RESET_TIME})[.!]?)?",
-    re.I,
-)
+_USAGE_LIMIT_RE = re.compile(r"usage limit|rate limit|quota|\b429\b", re.I)
 _REFUSAL_RE = re.compile(r"flagged|usage polic|content polic|safety", re.I)
+
+# Fixed personal-plan messages from UsageLimitReachedError in
+# codex-rs/protocol/src/error.rs (rust-v0.177.1, pinned in Dockerfile).
+_RESET_TIME = (
+    r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
+    r"(?:[1-9]|[12][0-9]|3[01])(?:st|nd|rd|th), [0-9]{4} )?"
+    r"(?:[1-9]|1[0-2]):[0-5][0-9] [AP]M"
+)
+_ALLOWANCE_EXHAUSTED_RE = re.compile(
+    r"You’ve hit your usage limit\. "
+    r"(?:Try again|"
+    r"(?:Upgrade to Pro \(https://chatgpt\.com/explore/pro\), visit|Visit) "
+    r"https://chatgpt\.com/settings/usage to purchase more credits or try again|"
+    r"Upgrade to Plus to continue using Codex \(https://chatgpt\.com/explore/plus\), or try again)"
+    rf" (?:later|at {_RESET_TIME})\."
+)
 
 
 class CodexError(Exception):
     """A failed `codex exec` call. `reason` is safe to log; the CLI's output is not.
 
     `reason` is one of: timeout, auth, usage_limit, refusal, cli_exit,
-    cli_error, no_output.
+    cli_error, no_output. `allowance_exhausted` requires a confirmed
+    subscription failure and defaults to false.
     """
 
-    def __init__(self, reason: str, detail: str) -> None:
+    def __init__(self, reason: str, detail: str, *, allowance_exhausted: bool = False) -> None:
         super().__init__(f"codex exec failed ({reason}): {detail}")
         self.reason = reason
+        self.allowance_exhausted = allowance_exhausted
 
 
 @dataclass(frozen=True)
@@ -140,7 +145,6 @@ def parse_events(stdout: str) -> tuple[CodexResult | None, str | None, dict | No
     error: str | None = None
     usage: dict | None = None
     completed = False
-    ambiguous_error = False
     urls: dict[str, None] = {}
     for line in stdout.splitlines():
         try:
@@ -159,16 +163,10 @@ def parse_events(stdout: str) -> tuple[CodexResult | None, str | None, dict | No
         elif kind == "turn.completed":
             completed = True
             usage = event.get("usage") if isinstance(event.get("usage"), dict) else None
-        elif kind == "error":
-            message = event.get("message")
-            if not isinstance(message, str) or not _USAGE_LIMIT_RE.fullmatch(message.strip()):
-                ambiguous_error = True
         elif kind == "turn.failed":
             failure = event.get("error")
             message = failure.get("message") if isinstance(failure, dict) else None
-            error = "multiple turn failures" if error else str(message or "turn failed")
-    if ambiguous_error and error and _USAGE_LIMIT_RE.fullmatch(error.strip()):
-        error = "ambiguous turn failure"
+            error = str(message or "turn failed")
     if error is not None or not completed or text is None or not text.strip():
         return None, error, usage
     return CodexResult(text=text.strip(), opened_urls=tuple(urls)), None, usage
@@ -178,13 +176,54 @@ def _failure_reason(returncode: int, error: str | None) -> str:
     if error:
         for reason, pattern in (
             ("auth", _AUTH_RE),
+            ("usage_limit", _USAGE_LIMIT_RE),
             ("refusal", _REFUSAL_RE),
         ):
             if pattern.search(error):
                 return reason
-        if _USAGE_LIMIT_RE.fullmatch(error.strip()):
-            return "usage_limit"
     return "cli_exit" if returncode != 0 else "cli_error" if error else "no_output"
+
+
+def _confirmed_allowance_exhaustion(stdout: str, error: str | None) -> bool:
+    """Require one terminal failure and consistent, well-formed JSONL evidence."""
+    if error is None or not _ALLOWANCE_EXHAUSTED_RE.fullmatch(error):
+        return False
+
+    failed = False
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return False
+        if not isinstance(event, dict) or failed:
+            return False
+
+        kind = event.get("type")
+        if kind == "turn.failed":
+            failure = event.get("error")
+            if not isinstance(failure, dict) or failure.get("message") != error:
+                return False
+            failed = True
+        elif kind == "error":
+            if event.get("message") != error:
+                return False
+        elif kind in ("item.started", "item.updated", "item.completed"):
+            item = event.get("item")
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("id"), str)
+                or not isinstance(item.get("type"), str)
+                or item["type"] == "error"
+            ):
+                return False
+        elif kind == "thread.started":
+            if not isinstance(event.get("thread_id"), str):
+                return False
+        elif kind != "turn.started":
+            return False
+    return failed
 
 
 def run_exec(
@@ -234,5 +273,9 @@ def run_exec(
             _failure_reason(completed.returncode, error),
             f"exit {completed.returncode} (stdout suppressed, {len(completed.stdout)} chars; "
             f"stderr suppressed, {len(completed.stderr)} chars)",
+            allowance_exhausted=(
+                completed.returncode > 0
+                and _confirmed_allowance_exhaustion(completed.stdout, error)
+            ),
         )
     return result

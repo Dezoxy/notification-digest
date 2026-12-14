@@ -40,7 +40,8 @@ JOBS = (
     "relay",
     "backup",
 )
-CURSOR_JOBS = frozenset({"daytime", "overnight", "evening", "positions", "patreon", "relay"})
+WINDOW_JOBS = frozenset({"daytime", "overnight", "evening"})
+CURSOR_JOBS = WINDOW_JOBS | {"positions", "patreon", "relay"}
 # Jobs that call the model and therefore need the Codex login.
 MODEL_JOBS = frozenset(JOBS) - {"relay", "backup"}
 _GRACE = timedelta(minutes=10)
@@ -289,13 +290,13 @@ def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudSt
         )
         conn = connect(cfg.state_db_path)
         # Upgrade once before installing hooks, then persist the complete schema.
-        init_db(conn)
+        init_db(conn, window_api=job in WINDOW_JOBS and bool(cfg.window_api_key))
         with cloud_context.cloud_execution(
             cloud_context.CloudHooks(
                 watchdog.guard,
                 state.checkpoint,
                 failures.append,
-                (job, slot) if job in {"daytime", "overnight", "evening"} else None,
+                (job, slot) if job in WINDOW_JOBS else None,
             )
         ):
             cloud_context.checkpoint(conn)

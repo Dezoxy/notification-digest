@@ -578,7 +578,7 @@ def run_codex(prompt: str, model: str, timeout_seconds: int, effort: str) -> str
     try:
         return run_exec(prompt, model, timeout_seconds, effort, codex_subprocess_env()).text
     except CodexError as exc:
-        if exc.reason == "usage_limit":
+        if exc.allowance_exhausted:
             raise AllowanceExhausted(str(exc)) from None
         error = SafeguardsRefusalError if exc.reason == "refusal" else SummarizeError
         raise error(str(exc)) from None

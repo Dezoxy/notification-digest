@@ -120,8 +120,13 @@ once the owner observed the community doesn't react or reply on Telegram at all
 - One collector failing does not suppress the others or the digest itself ([P-05](../principles/architecture-principles.md)).
 - Every digest records which model actually produced it ([ADR
   2](../decisions/0002-summarizer-fallback-chain.md)). The provenance still has a
-  `fallback` field, which is always false for new digests; old digests keep
-  their Claude and OpenRouter provenance.
+  `fallback` field. Older digests retain their Claude and OpenRouter history.
+- The English window API fallback ships disabled. ADR 17 still governs
+  production. Azure blocks API keys and the subscription login stays isolated.
+  Enabling the fallback requires a separate decision on credentials, prompt
+  processing, pricing and recovery. Only an enabled window job upgrades
+  SQLite to v10. An accepted API result sets `fallback` even though it uses
+  the same model and reasoning effort as the subscription call.
 
 ### What doesn't (yet)
 
