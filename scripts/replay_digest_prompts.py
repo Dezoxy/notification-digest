@@ -12,8 +12,8 @@ publishing anything:
 `run` rebuilds each window's exact item set (`items.digest_id`), builds one
 prompt per arm, calls `codex exec` through the production `run_codex`, applies
 the production post-processing (the new arm additionally flattens bullet
-lists, the old production pipeline had no flattener) and asks a cheap judge
-model whether each repeated story carried a new fact. `score` computes
+lists, the old production pipeline had no flattener) and asks a judge model
+whether each repeated story carried a new fact. `score` computes
 deterministic metrics from the saved files and writes scores.csv + report.md.
 
 Safety: the DB is opened read-only/immutable (use a COPY of production);
@@ -394,7 +394,7 @@ def judge_sample(
     err_path = d_dir / f"{stem}.judge.error.txt"
     try:
         reply = run_codex(
-            build_judge_prompt(plan.judge_priors, shipped), args.judge_model, args.timeout, "low"
+            build_judge_prompt(plan.judge_priors, shipped), args.judge_model, args.timeout, "medium"
         )
         entries = parse_judge_json(reply)
     except Exception as exc:
@@ -838,12 +838,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--digests", required=True, help="comma-separated window digest ids")
     run.add_argument("--samples", type=int, default=2)
     run.add_argument("--old-ref", default="origin/main")
-    run.add_argument("--model", default="gpt-6.2-sol")
-    run.add_argument("--effort", default="high")
+    run.add_argument("--model", default="gpt-6.3-astra")
+    run.add_argument("--effort", default="medium")
     run.add_argument("--timeout", type=int, default=600)
     run.add_argument("--pace-seconds", type=float, default=90)
     run.add_argument("--arms", default="old,new")
-    run.add_argument("--judge-model", default="gpt-6.1-terra")
+    run.add_argument("--judge-model", default="gpt-6.3-astra")
     run.set_defaults(func=cmd_run)
     score = sub.add_parser("score", help="deterministic metrics + report from saved files")
     score.add_argument("--db", required=True)

@@ -15,7 +15,7 @@ _VALID_BRIEF = "**TL;DR:** Example.\n\n## A section\n\nDetails.\n"
         (summarize, summarize.summarize, ([], [], "", "m", 90, "xhigh"), "xhigh"),
         (daily, daily.summarize_daily, ([], set(), "m", 90, "high"), "high"),
         (weekly, weekly.summarize_weekly, ([], set(), "m", 90, "medium"), "medium"),
-        (positions, positions.summarize_positions, ([], "", "m", 90), "high"),
+        (positions, positions.summarize_positions, ([], "", "m", 90), "medium"),
         (
             patreon,
             patreon.summarize_post,

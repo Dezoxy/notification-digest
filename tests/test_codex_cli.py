@@ -46,18 +46,19 @@ def _completed(returncode=0, stdout="", stderr=""):
 # --- build_args ---
 
 
-def test_build_args_locks_the_agent_down():
-    args = build_args("gpt-6.2-sol", "high")
+@pytest.mark.parametrize("effort", ["medium", "low"])
+def test_build_args_locks_the_agent_down(effort):
+    args = build_args("gpt-6.3-astra", effort)
 
     assert args[0] == "exec"
     assert args[-2:] == ["--json", "-"]
     for flag in ("--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules"):
         assert flag in args
     assert args[args.index("--sandbox") + 1] == "read-only"
-    assert args[args.index("--model") + 1] == "gpt-6.2-sol"
+    assert args[args.index("--model") + 1] == "gpt-6.3-astra"
     config = [args[i + 1] for i, arg in enumerate(args) if arg == "-c"]
     assert config == [
-        "model_reasoning_effort=high",
+        f"model_reasoning_effort={effort}",
         "web_search=disabled",
         "cli_auth_credentials_store=file",
     ]
@@ -76,7 +77,7 @@ def test_build_args_web_search_changes_only_the_web_setting():
     ]
 
 
-@pytest.mark.parametrize("model", ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"])
+@pytest.mark.parametrize("model", ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"])
 def test_validate_model_id_accepts_codex_ids(model):
     assert validate_model_id(model)
 

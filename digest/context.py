@@ -64,15 +64,8 @@ logger = logging.getLogger(__name__)
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "arc-context.md"
 
-# Fixed, not threaded from Config the way digest/summarize.py's `run_codex`
-# effort is (CODEX_EFFORT): mirrors digest/translate.py's own
-# `_TRANSLATE_EFFORT` reasoning exactly -- writing 3-5 paragraphs of
-# durable, mostly-already-known background about a single named place/actor/
-# institution is closer to translation's "no editorial judgment" shape
-# (no clustering, no weighting, no deciding what to cut across many
-# competing stories) than to window/daily summarization's editorial work, so
-# a fixed, lower effort level is the right default and not worth a second
-# config knob on top of CONTEXT_MODEL/CONTEXT_TIMEOUT_SECONDS.
+# Context writes background about one entity. Its effort stays fixed when
+# operators tune CODEX_EFFORT for the main digest.
 _CONTEXT_EFFORT = "medium"
 
 # The exact, case-sensitive sentinel prompts/arc-context.md instructs the

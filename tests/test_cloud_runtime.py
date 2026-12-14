@@ -547,7 +547,7 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
     monkeypatch.setattr(window_api, "datetime", clock)
 
     def complete(key, prompt, timeout, model, effort):
-        assert (model, effort) == ("gpt-6.2-sol", "high")
+        assert (model, effort) == ("gpt-6.3-astra", "medium")
         assert prompt == primary.call_args.args[0]
         assert (
             durable.execute(
@@ -618,7 +618,7 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
         provenance = json.loads(durable.execute("SELECT provenance FROM digests").fetchone()[0])
         assert provenance["summarize"] == {
             "model": window_api.MODEL,
-            "effort": "high",
+            "effort": "medium",
             "fallback": True,
         }
         site.assert_called_once()
@@ -779,8 +779,7 @@ def test_window_budget_is_shared_across_jobs_in_utc_month(conn, monkeypatch):
         row[0]
         for row in conn.execute("SELECT reserved_cents FROM window_api_reservations ORDER BY slot")
     )
-    assert 0 < small < large < 200
-    assert small < 100
+    assert (small, large) == (103, 663)
     with conn:
         conn.execute(
             "INSERT INTO window_api_reservations VALUES (?, ?, ?, ?)",
@@ -886,17 +885,17 @@ def test_window_api_wire_request_uses_pinned_standard_text_model(monkeypatch):
     factory = Mock(return_value=client)
     monkeypatch.setattr(window_api, "HTTPSConnection", factory)
     prompt = "Exact input \u2603\n"
-    assert window_api._complete("fixture", prompt, 30, "gpt-6.2-sol", "high") == "ok"
+    assert window_api._complete("fixture", prompt, 30, "gpt-6.3-astra", "medium") == "ok"
     factory.assert_called_once_with("api.openai.com", timeout=30)
     assert client.request.call_count == 1
     assert client.request.call_args.args == ("POST", "/v1/chat/completions")
     assert json.loads(client.request.call_args.kwargs["body"]) == {
-        "model": "gpt-6.2-sol",
+        "model": "gpt-6.3-astra",
         "service_tier": "default",
         "store": False,
         "messages": [{"role": "user", "content": prompt}],
         "max_completion_tokens": 16384,
-        "reasoning_effort": "high",
+        "reasoning_effort": "medium",
     }
     client.close.assert_called_once()
 
@@ -942,7 +941,7 @@ def test_all_fallback_tasks_share_one_monthly_budget(conn, monkeypatch):
                 "text",
                 cfg.translate_model if task == "translation" else cfg.codex_model,
                 60,
-                "medium" if task == "patreon" else "high",
+                cfg.translate_effort if task == "translation" else cfg.codex_effort,
             )
 
     for job, task in (
@@ -961,7 +960,7 @@ def test_all_fallback_tasks_share_one_monthly_budget(conn, monkeypatch):
     total, day = conn.execute(
         "SELECT SUM(reserved_cents), MAX(attempt_day) FROM window_api_reservations"
     ).fetchone()
-    assert total == 6 * 26 + 13 + 600
+    assert total == 7 * 103 + 2203
     with conn:
         conn.execute(
             "INSERT INTO window_api_reservations VALUES (?,?,?,?)",

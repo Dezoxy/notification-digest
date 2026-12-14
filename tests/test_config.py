@@ -177,13 +177,13 @@ def test_legacy_secrets_excluded_from_repr(monkeypatch):
 # --- CODEX_EFFORT ---
 
 
-def test_codex_effort_unset_falls_back_to_high(monkeypatch):
+def test_codex_effort_unset_falls_back_to_medium(monkeypatch):
     _set_base_env(monkeypatch)
     monkeypatch.delenv("CODEX_EFFORT", raising=False)
 
     config = Config.from_env()
 
-    assert config.codex_effort == "high"
+    assert config.codex_effort == "medium"
 
 
 @pytest.mark.parametrize("value", ["low", "medium", "high", "xhigh", "max"])
@@ -851,24 +851,26 @@ def test_translate_hu_enabled_true_is_parsed(monkeypatch):
     assert config.translate_hu_enabled is True
 
 
-def test_translate_model_defaults_to_gpt_6_1_terra(monkeypatch):
+def test_translate_model_defaults_to_gpt_6_3_astra(monkeypatch):
     _set_base_env(monkeypatch)
     monkeypatch.delenv("TRANSLATE_MODEL", raising=False)
 
     config = Config.from_env()
 
-    assert config.translate_model == "gpt-6.1-terra"
+    assert config.translate_model == "gpt-6.3-astra"
+    assert config.translate_effort == "low"
 
 
-def test_codex_model_defaults_to_gpt_6_2_sol(monkeypatch):
+def test_codex_model_defaults_to_gpt_6_3_astra(monkeypatch):
     _set_base_env(monkeypatch)
     monkeypatch.delenv("CODEX_MODEL", raising=False)
     monkeypatch.delenv("VERIFY_DAILY_MODEL", raising=False)
 
     config = Config.from_env()
 
-    assert config.codex_model == "gpt-6.2-sol"
-    assert config.verify_daily_model == "gpt-6.2-sol"
+    assert config.codex_model == "gpt-6.3-astra"
+    assert config.verify_daily_model == "gpt-6.3-astra"
+    assert config.verify_daily_effort == "medium"
 
 
 def test_translate_model_override_is_used(monkeypatch):
@@ -880,13 +882,13 @@ def test_translate_model_override_is_used(monkeypatch):
     assert config.translate_model == "gpt-6-luna"
 
 
-def test_translate_model_fallback_defaults_to_the_main_model(monkeypatch):
+def test_translate_model_fallback_defaults_to_disabled(monkeypatch):
     _set_base_env(monkeypatch)
     monkeypatch.delenv("TRANSLATE_MODEL_FALLBACK", raising=False)
 
     config = Config.from_env()
 
-    assert config.translate_model_fallback == "gpt-6.2-sol"
+    assert config.translate_model_fallback == ""
 
 
 def test_translate_model_fallback_override_is_used(monkeypatch):
@@ -1199,8 +1201,8 @@ def test_blank_model_id_means_the_default(monkeypatch):
 
     config = Config.from_env()
 
-    assert config.codex_model == "gpt-6.2-sol"
-    assert config.context_model == "gpt-6.2-sol"
+    assert config.codex_model == "gpt-6.3-astra"
+    assert config.context_model == "gpt-6.3-astra"
 
 
 def test_codex_subprocess_env_is_an_allowlist_without_keys_identity_or_secrets(monkeypatch):

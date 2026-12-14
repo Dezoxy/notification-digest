@@ -368,7 +368,7 @@ class TestSummarizePositions:
 
         assert "{{" not in captured["prompt"]
         assert "NO-SIGNAL" in captured["prompt"]
-        assert captured["effort"] == "high"
+        assert captured["effort"] == "medium"
 
 
 class TestSelection:

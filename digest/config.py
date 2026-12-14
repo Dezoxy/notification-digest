@@ -141,10 +141,10 @@ class Config:
     x_enabled: bool = False
     x_cookies_path: str | None = None
     x_cookies: str | None = field(default=None, repr=False)
-    codex_model: str = "gpt-6.2-sol"
+    codex_model: str = "gpt-6.3-astra"
     archive_dir: str = "./archive"
     codex_timeout_seconds: int = 300
-    codex_effort: str = "high"
+    codex_effort: str = "medium"
     fallback_api_key: str | None = field(default=None, repr=False)
     fallback_tasks: frozenset[str] = frozenset()
     # Hungarian translation step (digest/translate.py), run after summarize()
@@ -154,44 +154,13 @@ class Config:
     # means-disabled shape: there's no natural "unconfigured" sentinel for a
     # pure feature toggle with no accompanying required value.
     translate_hu_enabled: bool = False
-    # The summarizer runs the bigger cfg.codex_model (editorial judgment:
-    # clustering, weighting, cutting); translation is a faithful structural
-    # rewrite with no editorial judgment involved, so it deliberately runs a
-    # cheaper model tier by default rather than inheriting codex_model.
-    # A full, pinned model id: this value is also what the digest's
-    # provenance records and the site labels "Translated with", so it must
-    # name the model that actually ran. gpt-6.2-terra is not offered on a
-    # ChatGPT login (checked against codex-cli 0.172.0).
-    translate_model: str = "gpt-6.1-terra"
-    # Used only when the primary TRANSLATE_MODEL call is refused
-    # (digest/summarize.py's SafeguardsRefusalError; see digest/translate.py's
-    # translate_digest for the retry itself). Defaults to the main model: a
-    # different model has independent odds on the same content. Set to an
-    # empty string to disable the retry (translate_digest treats a falsy
-    # fallback_model as "none configured" and re-raises the refusal).
-    translate_model_fallback: str = "gpt-6.2-sol"
-    # `--effort` for the translation call, its own knob rather than a module
-    # constant in digest/translate.py (which is what it was until this field
-    # existed) or a reuse of codex_effort. Two reasons, in order of weight:
-    # this app ships as a container image, so a hardcoded effort costs a full
-    # release train (tag -> homelab bump -> deploy) every time it is
-    # re-tuned, whereas an env var is a homelab var change and a restart --
-    # and effort is exactly the kind of value that gets re-tuned by feel
-    # after reading a few translated digests. Second, it completes the set:
-    # translate_model and translate_model_fallback are already independently
-    # configurable, so the effort being the one hardcoded piece of the
-    # translation call was the odd one out.
-    #
-    # Defaults to "high" -- an owner decision that supersedes the earlier
-    # fixed "medium" and the "translation is mechanically easier than
-    # summarization" reasoning behind it (kept, with that history, on
-    # `_TRANSLATE_EFFORT_DEFAULT` in digest/translate.py). Deliberately a
-    # literal, NOT a dynamic fallback to codex_effort the way
-    # verify_daily_effort does it: translate_model is already independent of
-    # codex_model, so coupling only the effort to the summarizer's
-    # setting would be a half-coupling, and a future CODEX_EFFORT change
-    # must not silently move translation with it.
-    translate_effort: str = "high"
+    # The translation model and effort have independent overrides.
+    # The model ID is recorded in provenance and displayed on the site.
+    translate_model: str = "gpt-6.3-astra"
+    # Optional second subscription model, used only after a safeguards refusal.
+    # A retry requires a different model ID.
+    translate_model_fallback: str = ""
+    translate_effort: str = "low"
     # Its own timeout rather than a reuse of codex_timeout_seconds, for the
     # same reason context_timeout_seconds is separate (see its comment): the
     # call shape differs. Translation is a fixed-size rewrite of one already-
@@ -251,8 +220,8 @@ class Config:
     # primary daily/window summarization tier -- e.g. if a cheaper or more
     # search-capable model turns out to suit tool-heavy verification better
     # than the primary editorial model does.
-    verify_daily_model: str = "gpt-6.2-sol"
-    verify_daily_effort: str = "high"
+    verify_daily_model: str = "gpt-6.3-astra"
+    verify_daily_effort: str = "medium"
     # The news collector has no separate NEWS_ENABLED flag -- it is enabled
     # iff this tuple is non-empty (see digest/main.py's _run_news_collector).
     # An empty tuple is the natural "not configured" default, so a second
@@ -524,22 +493,8 @@ class Config:
     # this cap, and a smaller default costs less to validate live before the
     # owner raises it.
     context_max_per_run: int = 3
-    # A background primer is 3-5 short paragraphs of durable, mostly
-    # already-known factual prose about one named place, actor or
-    # institution. It defaults to the main model: the owner's rule is the
-    # cheaper tier for translation only. Its own knob, so it can be pointed
-    # at a cheaper model without touching the others.
-    context_model: str = "gpt-6.2-sol"
-    # Its own timeout, not a reuse of codex_timeout_seconds (contrast
-    # translate_digest, which reuses that value outright) -- kept as a
-    # SEPARATE knob because this call's shape is quite different: a single
-    # short label in, a few short paragraphs out, no large items/coverage
-    # payload the way a window/daily summarization call carries. 120s is
-    # generous headroom over what a toolless, single-topic completion this
-    # small should ever need, while still being far tighter than
-    # codex_timeout_seconds' 300s default (sized for up to 200 items) or
-    # verify_daily_timeout_seconds' 600s (an agentic, tool-calling loop) --
-    # neither of those call shapes applies here.
+    # Context primers have independent model and timeout settings.
+    context_model: str = "gpt-6.3-astra"
     context_timeout_seconds: int = 120
     # Hacker News collector (digest/collectors/hackernews.py). Like
     # x_enabled/polymarket_enabled, this is an explicit on/off
@@ -583,10 +538,10 @@ class Config:
         x_cookies: str | None = None
         if x_enabled:
             x_cookies_path, x_cookies = _require_exactly_one_x_cookie_source()
-        codex_model = _optional_model_id("CODEX_MODEL", default="gpt-6.2-sol")
+        codex_model = _optional_model_id("CODEX_MODEL", default="gpt-6.3-astra")
         archive_dir = os.environ.get("ARCHIVE_DIR", "./archive")
         codex_timeout_seconds = _optional_positive_int("CODEX_TIMEOUT_SECONDS", default=300)
-        codex_effort = _optional_choice("CODEX_EFFORT", default="high", choices=_EFFORT_CHOICES)
+        codex_effort = _optional_choice("CODEX_EFFORT", default="medium", choices=_EFFORT_CHOICES)
         news_feeds = _optional_url_tuple("NEWS_FEEDS")
         positions_tg_channels = _optional_tg_channel_tuple("POSITIONS_TG_CHANNELS")
         positions_x_accounts = _optional_x_handle_tuple("POSITIONS_X_ACCOUNTS")
@@ -595,12 +550,12 @@ class Config:
         relay_tg_channels = _optional_tg_channel_tuple("RELAY_TG_CHANNELS")
 
         translate_hu_enabled = _parse_bool(os.environ.get("TRANSLATE_HU_ENABLED", "false"))
-        translate_model = _optional_model_id("TRANSLATE_MODEL", default="gpt-6.1-terra")
+        translate_model = _optional_model_id("TRANSLATE_MODEL", default="gpt-6.3-astra")
         translate_model_fallback = _optional_model_id(
-            "TRANSLATE_MODEL_FALLBACK", default="gpt-6.2-sol", allow_empty=True
+            "TRANSLATE_MODEL_FALLBACK", default="", allow_empty=True
         )
         translate_effort = _optional_choice(
-            "TRANSLATE_EFFORT", default="high", choices=_EFFORT_CHOICES
+            "TRANSLATE_EFFORT", default="low", choices=_EFFORT_CHOICES
         )
         translate_timeout_seconds = _optional_positive_int("TRANSLATE_TIMEOUT_SECONDS", default=300)
 
@@ -642,7 +597,7 @@ class Config:
         context_max_per_run = _optional_int_in_range(
             "CONTEXT_MAX_PER_RUN", default=3, minimum=1, maximum=20
         )
-        context_model = _optional_model_id("CONTEXT_MODEL", default="gpt-6.2-sol")
+        context_model = _optional_model_id("CONTEXT_MODEL", default="gpt-6.3-astra")
         context_timeout_seconds = _optional_positive_int("CONTEXT_TIMEOUT_SECONDS", default=120)
 
         email_enabled = _parse_bool(os.environ.get("EMAIL_ENABLED", "true"))

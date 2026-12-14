@@ -11,8 +11,8 @@ from digest import cloud_context
 from digest.config import Config
 from digest.summarize import ModelRun, SummarizeError
 
-MODEL = "gpt-6.2-sol"
-EFFORT = "high"
+MODEL = "gpt-6.3-astra"
+EFFORT = "medium"
 WINDOW_JOBS = frozenset({"daytime", "overnight", "evening"})
 TASK_JOBS = {
     "window": WINDOW_JOBS,
@@ -29,16 +29,12 @@ MONTHLY_CENTS = 10_000
 
 
 def _reservation_cents(task: str, prompt_bytes: int) -> int:
-    # Hosted search supplies additional input. Allow the full 1.05M context
-    # at $5/M, 16,384 output tokens at $15/M and four $0.01 tool calls.
-    if task == "verification":
-        return 600
-    # For text, budget one token per UTF-8 byte plus message framing.
-    # Long-context 30-minute cache writes / output per million tokens:
-    # Sol $5 / $15, Terra $2.50 / $7.50. Round up to whole cents.
-    units_per_cent = 4000 if task == "translation" else 2000
-    units = prompt_bytes + 2048 + 3 * OUTPUT_LIMIT
-    return (units + units_per_cent - 1) // units_per_cent
+    # Astra long-context rates per million tokens: $20 for 30-minute
+    # cache writes and $60 for output. Hosted search can expand the input
+    # to the full context and adds at most four $0.01 tool calls.
+    inputs = 1_050_000 if task == "verification" else prompt_bytes + 2048
+    units = inputs + 3 * OUTPUT_LIMIT
+    return (units + 499) // 500 + (4 if task == "verification" else 0)
 
 
 def post_json(key: str, path: str, body: dict, timeout: int) -> dict:
@@ -135,10 +131,7 @@ def _attempt(
         scheduled += ":" + hashlib.sha256(post_id.encode()).hexdigest()
     elif task in {"translation", "verification"}:
         job += ":" + task
-    expected = {
-        "translation": ("gpt-6.1-terra", "high"),
-        "patreon": (MODEL, "medium"),
-    }.get(task, (MODEL, EFFORT))
+    expected = (MODEL, "low" if task == "translation" else EFFORT)
     if (model, effort) != expected:
         raise SummarizeError("fallback API pricing not reviewed for configured model or effort")
     prompt_bytes = len(prompt.encode("utf-8"))
