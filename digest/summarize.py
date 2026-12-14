@@ -562,13 +562,8 @@ def run_codex(prompt: str, model: str, timeout_seconds: int, effort: str) -> str
     directory. This wrapper only maps its failures onto this module's
     exceptions.
 
-    `effort` is set explicitly rather than left at the CLI default. `high` is
-    the chosen default (Config.codex_effort). It comes from an A/B on 50 real
-    production items on the previous model: `high` gave materially better
-    editorial judgment than a lower level, while `max` cost 65% more wall
-    clock for near-identical output. It has not been measured again on Codex.
-    The subscription has no per-token price, so a higher level costs a larger
-    share of its usage limits on every unattended run.
+    Callers set `effort` explicitly. The digest defaults to medium effort
+    through Config.codex_effort.
 
     Raises SummarizeError on a timeout, a non-zero exit, a failed turn or an
     empty answer, and SafeguardsRefusalError when the failure was a policy
@@ -2242,9 +2237,8 @@ def summarize(
     doesn't have to pass it; digest/main.py's real caller always threads
     through the actual rendered block.
 
-    `effort` is threaded straight through to run_codex's `--effort` flag
-    (see that function's docstring for why it's set explicitly and why
-    `high`, Config.codex_effort's default, rather than `max`).
+    `effort` is passed to run_codex as the CLI's `model_reasoning_effort`
+    setting.
 
     Never call with an empty item list. Raises SummarizeError (via
     run_codex or validate_output) rather than returning malformed output,

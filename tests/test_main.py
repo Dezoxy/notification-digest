@@ -4716,7 +4716,10 @@ def test_daily_fallback_reserves_each_step_and_publishes_once(conn, tmp_path, mo
     calls = []
 
     def post(key, path, body, timeout):
-        calls.append((path, body["model"]))
+        effort = (
+            body["reasoning"]["effort"] if path == "/v1/responses" else body["reasoning_effort"]
+        )
+        calls.append((path, body["model"], effort))
         assert db.execute("SELECT COUNT(*) FROM window_api_reservations").fetchone()[0] == len(
             calls
         )
@@ -4745,7 +4748,8 @@ def test_daily_fallback_reserves_each_step_and_publishes_once(conn, tmp_path, mo
         state_db_path=db_path,
         verify_daily_enabled=True,
         translate_hu_enabled=True,
-        codex_model="gpt-6.2-sol",
+        codex_model="gpt-6.3-astra",
+        codex_effort="medium",
         fallback_tasks=frozenset({"daily", "verification", "translation"}),
         fallback_api_key="fixture",
     )
@@ -4754,9 +4758,9 @@ def test_daily_fallback_reserves_each_step_and_publishes_once(conn, tmp_path, mo
             assert run_daily(cfg)
             assert run_daily(cfg)
         assert calls == [
-            ("/v1/chat/completions", "gpt-6.2-sol"),
-            ("/v1/responses", "gpt-6.2-sol"),
-            ("/v1/chat/completions", "gpt-6.1-terra"),
+            ("/v1/chat/completions", "gpt-6.3-astra", "medium"),
+            ("/v1/responses", "gpt-6.3-astra", "medium"),
+            ("/v1/chat/completions", "gpt-6.3-astra", "low"),
         ]
         publish.assert_called_once()
         en, hu, provenance = db.execute(

@@ -33,23 +33,8 @@ logger = logging.getLogger(__name__)
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "translate-hu.md"
 
-# The `effort` default for `translate_digest`, used by any caller that does
-# not pass one (direct calls and tests; digest/main.py always passes
-# `cfg.translate_effort`, see Config.translate_effort for why that knob
-# exists at all).
-#
-# This was a fixed `medium` until TRANSLATE_EFFORT existed, on the reasoning
-# that translation is mechanically easier than summarization -- there is no
-# editorial judgment to exercise (clustering stories, weighting
-# significance, deciding what to cut), only a faithful rewrite of
-# already-finished prose into Hungarian while leaving structure/links/
-# numbers untouched. That reasoning is sound about the SHAPE of the task and
-# is still why translation runs a cheaper model tier (`translate_model`), but
-# the owner's call is that a faithful rewrite still benefits from the higher
-# effort level -- Hungarian is the harder direction, and a mechanical task
-# done badly is still done badly. Kept as a named default rather than
-# inlined so the two call sites below and `primary_effort` cannot drift.
-_TRANSLATE_EFFORT_DEFAULT = "high"
+# Direct callers default to low effort. The pipeline passes TRANSLATE_EFFORT.
+_TRANSLATE_EFFORT_DEFAULT = "low"
 
 
 def build_translate_prompt(body_md: str) -> str:
@@ -134,20 +119,12 @@ def translate_digest(
     specifically look for the Hungarian version, whereas a lost English
     digest would be a real gap in the record.
 
-    That "no retry, no convergence guarantee" rationale explicitly does NOT
-    apply to `fallback_model`. A refusal is deterministic for a given
-    (content, model) pair (see digest/summarize.py's
-    `SafeguardsRefusalError`), so a same-model retry has zero expected
-    improvement -- which is why `run_codex` is not simply called twice with
-    `model` here. `fallback_model` is a DIFFERENT model, so its odds on the
-    identical content are independent of the first call's outcome. By
-    default it is the main model (TRANSLATE_MODEL_FALLBACK), one refused
-    translation away from the cheaper translate tier.
+    An explicitly configured second subscription model can retry a safeguards
+    refusal. The retry requires a different model ID and is disabled by default.
 
     Pipeline: build the prompt (`build_translate_prompt`), run it through
     `codex exec` at `effort` (TRANSLATE_EFFORT via digest/main.py, default
-    `high` -- see `_TRANSLATE_EFFORT_DEFAULT`'s comment for the history
-    behind that default), then apply the IDENTICAL two-stage
+    `low`), then apply the same two-stage
     contract enforcement digest/summarize.py's `summarize()` applies to the
     English output: `validate_output` (at least one real `## ` heading -- a
     refusal or empty output must not be mistaken for a translated briefing)
@@ -160,11 +137,9 @@ def translate_digest(
     assumption that "just translating" is a lower-risk operation than
     summarizing.
 
-    If the `model` call raises `SafeguardsRefusalError` specifically, this
-    is not folded into the generic failure path below: when `fallback_model`
-    is falsy, it is re-raised (the broad `except Exception` below still
-    catches it and returns `None`, exactly like any other failure -- there
-    is simply no fallback configured). When `fallback_model` is set, a
+    If the `model` call raises `SafeguardsRefusalError` without a distinct
+    `fallback_model`, the generic failure handler returns `None`. With a
+    distinct fallback model, a
     WARNING is logged (naming both models -- these are operator config, a
     handful of fixed model-alias strings, not scraped content, so logging
     them carries none of the secrecy concern the rest of this pipeline's
@@ -213,7 +188,7 @@ def translate_digest(
                 else None,
             )
         except SafeguardsRefusalError:
-            if not fallback_model:
+            if not fallback_model or fallback_model == model:
                 raise
             logger.warning(
                 "translate_digest: %s refused the content; retrying with fallback model %s",

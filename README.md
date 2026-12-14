@@ -161,13 +161,13 @@ a separate decision.
 
 | Switch | Eligible work | Model and effort |
 |---|---|---|
-| `WINDOW_API_FALLBACK_ENABLED` | Daytime, evening and overnight summaries | GPT-6.2 Sol, high |
-| `DAILY_API_FALLBACK_ENABLED` | Daily draft | GPT-6.2 Sol, high |
-| `WEEKLY_API_FALLBACK_ENABLED` | Weekly draft | GPT-6.2 Sol, high |
-| `TRANSLATION_API_FALLBACK_ENABLED` | Hungarian window, daily and weekly translation | GPT-6.1 Terra, high |
-| `VERIFICATION_API_FALLBACK_ENABLED` | Daily verification with hosted search | GPT-6.2 Sol, high |
-| `POSITIONS_API_FALLBACK_ENABLED` | Tracked projects, including quiet results | GPT-6.2 Sol, high |
-| `PATREON_API_FALLBACK_ENABLED` | Individual paid posts | GPT-6.2 Sol, medium |
+| `WINDOW_API_FALLBACK_ENABLED` | Daytime, evening and overnight summaries | GPT-6.3 Astra, medium |
+| `DAILY_API_FALLBACK_ENABLED` | Daily draft | GPT-6.3 Astra, medium |
+| `WEEKLY_API_FALLBACK_ENABLED` | Weekly draft | GPT-6.3 Astra, medium |
+| `TRANSLATION_API_FALLBACK_ENABLED` | Hungarian window, daily and weekly translation | GPT-6.3 Astra, low |
+| `VERIFICATION_API_FALLBACK_ENABLED` | Daily verification with hosted search | GPT-6.3 Astra, medium |
+| `POSITIONS_API_FALLBACK_ENABLED` | Tracked projects, including quiet results | GPT-6.3 Astra, medium |
+| `PATREON_API_FALLBACK_ENABLED` | Individual paid posts | GPT-6.3 Astra, medium |
 
 The original prompt can include private content. Requests use `store: false`
 and must match the subscription model and effort above. Verification uses
@@ -181,10 +181,9 @@ and adds the existing warning. Context primers stay subscription-only.
 month, based on the attempt date. There is no daily limit. Text requests
 reserve one input token per UTF-8 byte plus 2,048 for framing and up to
 16,384 completion tokens including reasoning, rounded up to cents using
-long-context cache-write and output rates. Verification reserves $6 to
+long-context cache-write and output rates. Verification reserves $22.03 to
 cover additional search content and tools. Prompts above 280,000 bytes
-are skipped intact. Recheck [Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol),
-[Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) and
+are skipped intact. Recheck [Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and
 [tool prices](https://developers.openai.com/api/docs/pricing) before activation.
 
 Reservations are checkpointed before sending and never refunded, including
@@ -206,19 +205,19 @@ keep it.
 
 | Variable | Description |
 |---|---|
-| `CODEX_MODEL` | Model for the summaries (`gpt-6.2-sol`). Every model setting must be a `gpt-...` id; a leftover `claude-...` id is a startup error. |
+| `CODEX_MODEL` | Model for the summaries (`gpt-6.3-astra`). Every model setting must be a `gpt-...` id; a leftover `claude-...` id is a startup error. |
 | `CODEX_TIMEOUT_SECONDS` | Per summarize call (`300`; the deployment sets 600). |
-| `CODEX_EFFORT` | `low`/`medium`/`high`/`xhigh`/`max` (`high`). |
+| `CODEX_EFFORT` | `low`/`medium`/`high`/`xhigh`/`max` (`medium`). |
 | `CODEX_HOME` | Directory that holds the Codex login, `auth.json` (the CLI's default is `~/.codex`). Azure sets it; never point it at a login another machine or job uses. |
 | `TRANSLATE_HU_ENABLED` | Hungarian translation pass (`false`). |
-| `TRANSLATE_MODEL` / `TRANSLATE_MODEL_FALLBACK` | Primary (`gpt-6.1-terra`) and the model retried on a refusal (`gpt-6.2-sol`; empty disables the retry). |
-| `TRANSLATE_EFFORT` | `low`/`medium`/`high`/`xhigh`/`max` (`high`). Independent of `CODEX_EFFORT`, which drives the summarizer. |
+| `TRANSLATE_MODEL` / `TRANSLATE_MODEL_FALLBACK` | Primary (`gpt-6.3-astra`) and an optional second subscription model for refusals (empty by default). |
+| `TRANSLATE_EFFORT` | `low`/`medium`/`high`/`xhigh`/`max` (`low`). Independent of `CODEX_EFFORT`, which drives the summarizer. |
 | `TRANSLATE_TIMEOUT_SECONDS` | Per translate leg (`300`) — **applies to each leg, so the worst case is 2×**. |
 | `VERIFY_DAILY_ENABLED` | Web-verification pass over the daily brief (`false`). |
 | `VERIFY_DAILY_TIMEOUT_SECONDS` / `VERIFY_DAILY_MAX_WEB_OPS` | Its budget (`600`) and its self-policed tool-call guidance (`20`). |
 | `VERIFY_DAILY_MODEL` / `VERIFY_DAILY_EFFORT` | Default to `CODEX_MODEL` / `CODEX_EFFORT`. |
 | `CONTEXT_ENABLED` | Story-arc context primers, generated after the daily brief ships (`false`). |
-| `CONTEXT_MAX_PER_RUN` / `CONTEXT_MODEL` / `CONTEXT_TIMEOUT_SECONDS` | Primer bounds: calls per daily run (`3`), model (`gpt-6.2-sol`), timeout (`120`). |
+| `CONTEXT_MAX_PER_RUN` / `CONTEXT_MODEL` / `CONTEXT_TIMEOUT_SECONDS` | Primer bounds: calls per daily run (`3`), model (`gpt-6.3-astra`), timeout (`120`). |
 
 **Delivery** — the app refuses to start with every channel disabled.
 

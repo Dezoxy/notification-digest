@@ -1,3 +1,5 @@
+import pytest
+
 import digest.translate as translate_mod
 from digest.summarize import ModelRun, SafeguardsRefusalError, SummarizeError
 from digest.translate import build_translate_prompt, translate_digest
@@ -95,10 +97,10 @@ def test_translate_digest_success_returns_repaired_markdown(monkeypatch):
     assert captured["timeout_seconds"] == 120
     # No `effort` passed by this caller, so the _TRANSLATE_EFFORT_DEFAULT
     # default applies -- see its comment for why that default is "high".
-    assert captured["effort"] == "high"
+    assert captured["effort"] == "low"
     # The primary (run_codex with `model`) served, with no internal
     # safeguards-refusal retry -- model_run names `model` itself.
-    assert model_run == ModelRun(model="sonnet", effort="high", fallback=False)
+    assert model_run == ModelRun(model="sonnet", effort="low", fallback=False)
 
 
 def test_translate_digest_honours_caller_supplied_effort(monkeypatch):
@@ -256,21 +258,30 @@ def test_translate_digest_refusal_retries_with_fallback_model_same_prompt(monkey
     # output -- translate_digest's own `served_model` tracking must correct
     # this. `fallback=False` because no OpenRouter leg was involved; this is
     # still, from run_with_fallbacks' point of view, the primary path.
-    assert model_run == ModelRun(model="gpt-6.2-sol", effort="high", fallback=False)
+    assert model_run == ModelRun(model="gpt-6.2-sol", effort="low", fallback=False)
 
 
-def test_translate_digest_refusal_with_no_fallback_model_returns_none(monkeypatch, caplog):
-    def fake_run_claude(prompt, model, timeout_seconds, effort):
-        raise SafeguardsRefusalError("claude -p exited 1: API safety classifier flagged")
+@pytest.mark.parametrize("fallback_model", [None, "", "sonnet"])
+def test_translate_refusal_without_distinct_fallback_model(monkeypatch, caplog, fallback_model):
+    calls = []
 
-    monkeypatch.setattr(translate_mod, "run_codex", fake_run_claude)
+    def refuse(prompt, model, timeout_seconds, effort):
+        calls.append(model)
+        raise SafeguardsRefusalError("content flagged")
+
+    monkeypatch.setattr(translate_mod, "run_codex", refuse)
 
     with caplog.at_level("WARNING"):
         result = translate_digest(
-            "body", allowed_urls=set(), model="sonnet", timeout_seconds=60, fallback_model=None
+            "body",
+            allowed_urls=set(),
+            model="sonnet",
+            timeout_seconds=60,
+            fallback_model=fallback_model,
         )
 
     assert result is None
+    assert calls == ["sonnet"]
     assert "SafeguardsRefusalError" in caplog.text
 
 

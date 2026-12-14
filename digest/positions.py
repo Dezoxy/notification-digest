@@ -59,14 +59,9 @@ logger = logging.getLogger(__name__)
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "positions.md"
 
-# The tracker's editorial job -- decide whether a window held real news,
-# then cluster and write it -- is the same KIND of judgment the window
-# briefing makes, so it gets the same effort the window digest's own A/B
-# settled on. Fixed here rather than threaded from Config.codex_effort for
-# the reason digest/patreon.py fixes its own: this run fires 6x/day on its
-# own timer, and tuning the window digest's effort should not silently
-# change the cost of a separate, independently-scheduled feature.
-_POSITIONS_EFFORT = "high"
+# Positions runs independently on its own timer, so CODEX_EFFORT changes
+# for the main digest do not affect it.
+_POSITIONS_EFFORT = "medium"
 
 # Hard ceiling on items reaching one prompt, newest kept. At the measured
 # ~77 items per 6h (see the module docstring) a 4-hourly run collects ~51,
