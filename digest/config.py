@@ -145,7 +145,8 @@ class Config:
     archive_dir: str = "./archive"
     codex_timeout_seconds: int = 300
     codex_effort: str = "high"
-    window_api_key: str | None = field(default=None, repr=False)
+    fallback_api_key: str | None = field(default=None, repr=False)
+    fallback_tasks: frozenset[str] = frozenset()
     # Hungarian translation step (digest/translate.py), run after summarize()
     # succeeds -- a soft-failing production step, never a delivery channel of
     # its own (see translate_digest's docstring). Parsed like x_enabled/
@@ -722,6 +723,19 @@ class Config:
                 "or TELEGRAM_NOTIFY_BOT_TOKEN"
             )
 
+        fallback_tasks = frozenset(
+            task
+            for task in (
+                "window",
+                "daily",
+                "weekly",
+                "translation",
+                "verification",
+                "positions",
+                "patreon",
+            )
+            if _parse_bool(os.getenv(f"{task.upper()}_API_FALLBACK_ENABLED", "false"))
+        )
         return cls(
             tg_api_id=tg_api_id,
             tg_api_hash=tg_api_hash,
@@ -742,11 +756,8 @@ class Config:
             archive_dir=archive_dir,
             codex_timeout_seconds=codex_timeout_seconds,
             codex_effort=codex_effort,
-            window_api_key=(
-                os.getenv("OPENAI_API_KEY")
-                if _parse_bool(os.getenv("WINDOW_API_FALLBACK_ENABLED", "false"))
-                else None
-            ),
+            fallback_api_key=os.getenv("OPENAI_API_KEY") if fallback_tasks else None,
+            fallback_tasks=fallback_tasks,
             translate_hu_enabled=translate_hu_enabled,
             translate_model=translate_model,
             translate_model_fallback=translate_model_fallback,

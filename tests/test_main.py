@@ -4695,3 +4695,74 @@ def test_deliver_channels_hidden_channel_does_not_suppress_the_others(conn, monk
 
     assert ok is True
     assert emailed == ["sent"]
+
+
+def test_daily_fallback_reserves_each_step_and_publishes_once(conn, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from digest import daily, summarize, verify, window_api
+    from digest.cloud_context import CloudHooks, cloud_execution
+    from digest.codex_cli import CodexError
+
+    db_path = _verify_daily_setup(conn, tmp_path, monkeypatch)
+    db = connect(db_path)
+    init_db(db, window_api=True)
+    monkeypatch.setattr(main_mod, "summarize_daily", daily.summarize_daily)
+    exhausted = Mock(side_effect=CodexError("usage_limit", "fixture", allowance_exhausted=True))
+    monkeypatch.setattr(summarize, "run_exec", exhausted)
+    monkeypatch.setattr(verify, "run_exec", exhausted)
+    publish = Mock()
+    monkeypatch.setattr(deliver_mod, "publish_to_site", publish)
+    calls = []
+
+    def post(key, path, body, timeout):
+        calls.append((path, body["model"]))
+        assert db.execute("SELECT COUNT(*) FROM window_api_reservations").fetchone()[0] == len(
+            calls
+        )
+        text = f"**TL;DR:** Test\n\n## Section\n\nStep {len(calls)}"
+        if path == "/v1/responses":
+            return {
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "web_search_call",
+                        "status": "completed",
+                        "action": {"type": "search"},
+                    },
+                    {
+                        "type": "message",
+                        "status": "completed",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": text}],
+                    },
+                ],
+            }
+        return {"choices": [{"finish_reason": "stop", "message": {"content": text}}]}
+
+    monkeypatch.setattr(window_api, "post_json", post)
+    cfg = _daily_cfg(
+        state_db_path=db_path,
+        verify_daily_enabled=True,
+        translate_hu_enabled=True,
+        codex_model="gpt-6.2-sol",
+        fallback_tasks=frozenset({"daily", "verification", "translation"}),
+        fallback_api_key="fixture",
+    )
+    try:
+        with cloud_execution(CloudHooks(Mock(), Mock(), fallback_slot=("daily", "slot"))):
+            assert run_daily(cfg)
+            assert run_daily(cfg)
+        assert calls == [
+            ("/v1/chat/completions", "gpt-6.2-sol"),
+            ("/v1/responses", "gpt-6.2-sol"),
+            ("/v1/chat/completions", "gpt-6.1-terra"),
+        ]
+        publish.assert_called_once()
+        en, hu, provenance = db.execute(
+            "SELECT body_md, body_md_hu, provenance FROM digests WHERE kind='daily'"
+        ).fetchone()
+        assert "Step 2" in en and "Step 3" in hu
+        assert all(json.loads(provenance)[leg]["fallback"] for leg in ("summarize", "translate"))
+    finally:
+        db.close()

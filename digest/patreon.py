@@ -38,6 +38,7 @@ from pathlib import Path
 from digest.state import Item
 from digest.summarize import (
     SummarizeError,
+    TextFallback,
     run_codex,
     run_model,
     validate_output,
@@ -88,6 +89,7 @@ def summarize_post(
     item: Item,
     model: str,
     timeout_seconds: int,
+    fallback: TextFallback | None = None,
 ) -> str:
     """Summarize one Patreon post into Hungarian briefing markdown.
 
@@ -113,6 +115,9 @@ def summarize_post(
         primary_model=model,
         primary_effort=_PATREON_EFFORT,
         validate=validate_output,
+        fallback=(lambda: fallback(prompt, model, timeout_seconds, _PATREON_EFFORT))
+        if fallback
+        else None,
     )
     return output
 

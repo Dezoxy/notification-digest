@@ -95,7 +95,7 @@ from digest.summarize import (
 from digest.translate import translate_digest
 from digest.verify import VerificationUnavailable, verify_daily
 from digest.weekly import summarize_weekly
-from digest.window_api import window_fallback
+from digest.window_api import fallback_options
 
 # How far back _deliver looks for prior digests when building the
 # {{RECENT_COVERAGE}} prompt block (digest/summarize.py's
@@ -503,11 +503,7 @@ def _deliver(
             cfg.codex_timeout_seconds,
             cfg.codex_effort,
             recent_arcs=recent_arcs,
-            **(
-                {"fallback": lambda prompt: window_fallback(conn, cfg, prompt)}
-                if cfg.window_api_key
-                else {}
-            ),
+            **fallback_options(conn, cfg, "window"),
         )
     except SummarizeError as exc:
         logger.error("summarization failed: %s", exc)
@@ -533,6 +529,7 @@ def _deliver(
             cfg.translate_timeout_seconds,
             fallback_model=cfg.translate_model_fallback,
             effort=cfg.translate_effort,
+            **fallback_options(conn, cfg, "translation"),
         )
         if translated is not None:
             body_md_hu, translate_run = translated
@@ -1266,6 +1263,7 @@ def run_daily(cfg: Config, *, force: bool = False) -> bool:
                 cfg.codex_model,
                 cfg.codex_timeout_seconds,
                 cfg.codex_effort,
+                **fallback_options(conn, cfg, "daily"),
             )
         except SummarizeError as exc:
             logger.error("daily brief summarization failed: %s", exc)
@@ -1304,6 +1302,7 @@ def run_daily(cfg: Config, *, force: bool = False) -> bool:
                     cfg.verify_daily_timeout_seconds,
                     cfg.verify_daily_effort,
                     cfg.verify_daily_max_web_ops,
+                    **fallback_options(conn, cfg, "verification"),
                 )
             except (VerificationUnavailable, SummarizeError) as exc:
                 logger.warning("daily brief verification unavailable: %s", exc)
@@ -1329,6 +1328,7 @@ def run_daily(cfg: Config, *, force: bool = False) -> bool:
                 cfg.translate_timeout_seconds,
                 fallback_model=cfg.translate_model_fallback,
                 effort=cfg.translate_effort,
+                **fallback_options(conn, cfg, "translation"),
             )
             if translated is not None:
                 body_md_hu, translate_run = translated
@@ -1554,6 +1554,7 @@ def run_weekly(cfg: Config) -> bool:
                 cfg.codex_model,
                 cfg.codex_timeout_seconds,
                 cfg.codex_effort,
+                **fallback_options(conn, cfg, "weekly"),
             )
         except SummarizeError as exc:
             logger.error("weekly brief summarization failed: %s", exc)
@@ -1573,6 +1574,7 @@ def run_weekly(cfg: Config) -> bool:
                 cfg.translate_timeout_seconds,
                 fallback_model=cfg.translate_model_fallback,
                 effort=cfg.translate_effort,
+                **fallback_options(conn, cfg, "translation"),
             )
             if translated is not None:
                 body_md_hu, translate_run = translated
@@ -1759,6 +1761,7 @@ def _deliver_one_post(conn, cfg: Config, item, telegram_state) -> bool:
             item,
             cfg.codex_model,
             cfg.codex_timeout_seconds,
+            **fallback_options(conn, cfg, "patreon", item.source_id),
         )
     except SummarizeError as exc:
         logger.error("patreon: summarizing post %s failed: %s", item.source_id, exc)
@@ -2007,6 +2010,7 @@ def _positions_cycle(conn: sqlite3.Connection, cfg: Config) -> bool:
             recent_coverage,
             cfg.codex_model,
             cfg.codex_timeout_seconds,
+            **fallback_options(conn, cfg, "positions"),
         )
     except SummarizeError as exc:
         logger.error("positions: summarization failed: %s", exc)

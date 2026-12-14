@@ -153,29 +153,48 @@ deploy time and must never be committed or logged.
 | `POSITIONS_KEYWORDS` | Free-text terms (min 4 chars) that claim an item from **any** source, so the project's news is pulled out of general channels and feeds too. Keep them distinctive — cashtags and proper names, never a bare `ASI`/`FET`; an over-broad term can make unrelated stories vanish from every channel. |
 | `RELAY_TG_CHANNELS` | Telegram usernames (no `@`) whose new posts the `relay` run mode forwards verbatim into the hub topic via the user session. Requires a numeric `TELEGRAM_NOTIFY_CHAT_ID`. The bot token is optional but recommended: without it the forwards arrive **silently for you**, since Telegram never notifies an account about its own messages. |
 
-**Summarization** uses signed-in `codex exec` first. The default remains
-subscription-only. A recognized allowance-exhausted failure can use the
-opt-in OpenAI API path for English window summaries in leased cloud jobs.
-It requires both `WINDOW_API_FALLBACK_ENABLED=true` and `OPENAI_API_KEY`.
-Terraform prohibits injecting that key into the deployed jobs (ADR 17).
+**Summarization** starts with signed-in `codex exec`. The API fallback
+requires confirmed subscription allowance exhaustion, a leased cloud job,
+`OPENAI_API_KEY` and the specific task switch. Every switch defaults to
+false. Azure Terraform blocks the key under ADR 17. Activation requires
+a separate decision.
 
-Only daytime, evening and overnight can use the fallback. It requires the
-same model and effort as the subscription window (`gpt-6.2-sol`, `high`).
-A change to either blocks the attempt pending pricing review. The API gets
-the original prompt, including source content, with storage disabled
-(`store: false`). Prompts over 280,000 UTF-8 bytes stay queued intact.
-The 16,384 completion tokens include reasoning. At the [published standard
-rates](https://developers.openai.com/api/docs/models/gpt-6.2-sol), even
-long-context pricing fits the $5 reservation. Recheck rates before activation.
+| Switch | Eligible work | Model and effort |
+|---|---|---|
+| `WINDOW_API_FALLBACK_ENABLED` | Daytime, evening and overnight summaries | GPT-6.2 Sol, high |
+| `DAILY_API_FALLBACK_ENABLED` | Daily draft | GPT-6.2 Sol, high |
+| `WEEKLY_API_FALLBACK_ENABLED` | Weekly draft | GPT-6.2 Sol, high |
+| `TRANSLATION_API_FALLBACK_ENABLED` | Hungarian window, daily and weekly translation | GPT-6.1 Terra, high |
+| `VERIFICATION_API_FALLBACK_ENABLED` | Daily verification with hosted search | GPT-6.2 Sol, high |
+| `POSITIONS_API_FALLBACK_ENABLED` | Tracked projects, including quiet results | GPT-6.2 Sol, high |
+| `PATREON_API_FALLBACK_ENABLED` | Individual paid posts | GPT-6.2 Sol, medium |
 
-All three jobs share one $5 reservation per UTC day of the attempt. This
-is a local allowance, not a provider billing limit. The job checkpoints
-the reservation before sending. A timeout consumes the slot permanently
-in that state and a failed summary leaves its items queued. Restoring
-an older backup can lose reservations. Keep the fallback disabled during
-recovery until prior attempts are reconciled. The first enabled window
-job upgrades SQLite from v9 to v10. Disabling it retains v10, so after
-activation roll back only to a v10-aware image.
+The original prompt can include private content. Requests use `store: false`
+and must match the subscription model and effort above. Verification uses
+the Responses API with at most four hosted tool calls, further limited by
+`VERIFY_DAILY_MAX_WEB_OPS`. Only completed page opens can add URLs.
+All other API calls use text-only Chat Completions. A failed translation
+leaves the English brief intact. A failed verification keeps the draft
+and adds the existing warning. Context primers stay subscription-only.
+
+**Monthly budget.** All tasks share $100 in reservations per UTC calendar
+month, based on the attempt date. There is no daily limit. Text requests
+reserve one input token per UTF-8 byte plus 2,048 for framing and up to
+16,384 completion tokens including reasoning, rounded up to cents using
+long-context cache-write and output rates. Verification reserves $6 to
+cover additional search content and tools. Prompts above 280,000 bytes
+are skipped intact. Recheck [Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol),
+[Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) and
+[tool prices](https://developers.openai.com/api/docs/pricing) before activation.
+
+Reservations are checkpointed before sending and never refunded, including
+timeouts. Replaying a slot cannot repeat a reserved step or Patreon post.
+The ledger measures this deployment's reservations. It cannot see provider
+credit renewals, actual charges or other workloads. An older backup can
+lose reservations. Keep fallback off during recovery until reconciled.
+The first eligible job with a switch and key upgrades SQLite from v9 to
+v10. Disabling retains v10. After activation use a rollback image that
+understands both the schema and the monthly budget.
 
 The separate subscription translation pass can retry once
 on `TRANSLATE_MODEL_FALLBACK` when the model refuses. `codex exec` runs a

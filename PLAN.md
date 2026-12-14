@@ -124,7 +124,8 @@ notification-digest/
 │   ├── cloud_backup.py           # daily independent-account copy with backup-only identity
 │   ├── state.py                  # SQLite: schema + migrations, item/cursor/digest persistence, prunes
 │   ├── deliver.py                # per-channel senders, pending-digest retry, Telegram 429 breaker
-│   ├── window_api.py             # opt-in English window API request and reservation
+│   ├── window_api.py             # shared allowance fallback and reservation
+│   ├── verify_api.py             # hosted search and completed page opens
 │   ├── summarize.py              # window-digest prompt build + `codex exec` invocation (`run_codex`, `run_model`) + validation
 │   ├── daily.py                  # daily-brief prompt build + `codex exec`, synthesizes window digests
 │   ├── weekly.py                 # weekly-report prompt build + `codex exec`, synthesizes daily briefs
@@ -204,6 +205,8 @@ notification-digest/
 │   ├── test_publish.py            # site/Telegram channel HTTP calls (mocked urllib)
 │   ├── test_rss_collector.py      # lookback window, per-feed fault tolerance (mocked urllib)
 │   ├── test_state.py              # SQLite idempotency, schema migrations, prunes
+│   ├── test_text_fallback.py      # allowance failures and text validation
+│   ├── test_verify_api.py         # hosted search transcript and citation checks
 │   ├── test_summarize.py          # prompt build, validate_output, link allowlist (mocked Codex CLI)
 │   ├── test_translate.py          # soft-failing translation, fallback model (mocked Codex CLI)
 │   ├── test_verify.py             # verify pass: transcript parsing, widened allowlist, soft-fail
@@ -438,7 +441,7 @@ Every var below is read in `config.py`'s `Config.from_env`, except `CODEX_HOME` 
 | `STATE_DB_PATH` | state.py | SQLite file path (default `./state.db`) |
 | `X_ENABLED` | main.py, collectors/x.py | master switch for the X collector (default `false`) |
 | `X_COOKIES_PATH` or `X_COOKIES` | collectors/x.py | exactly one required when `X_ENABLED=true`: cookie file path, or inline cookie JSON (secret) |
-| `WINDOW_API_FALLBACK_ENABLED` / `OPENAI_API_KEY` | window_api.py | disabled by default, both required for an allowance-only English window attempt (§4.23). Azure blocks the key |
+| `<TASK>_API_FALLBACK_ENABLED` / `OPENAI_API_KEY` | window_api.py | seven independent opt-ins (README), all off by default. Azure blocks the key. Shared $100 UTC calendar-month reservation limit (§4.23) |
 | `CODEX_MODEL` | summarize.py, daily.py | Codex model for window/daily summarization (default `gpt-6.2-sol`). Every model setting must be a `gpt-...` id; anything else is a startup `ConfigError` |
 | `ARCHIVE_DIR` | emailer.py (`archive()`) | markdown archive dir (default `./archive`) |
 | `CODEX_TIMEOUT_SECONDS` | summarize.py, daily.py, weekly.py, patreon.py, positions.py (passed in by main.py) | `codex exec` subprocess timeout, seconds (default `300`; the deployment sets 600). Translation, verification and context primers each have their OWN timeout below — reusing this one made the daily run's worst case unbounded |
@@ -446,7 +449,7 @@ Every var below is read in `config.py`'s `Config.from_env`, except `CODEX_HOME` 
 | `NEWS_FEEDS` | collectors/rss.py | comma-separated RSS/Atom feed URLs; empty = news collector disabled (no separate flag) |
 | `TRANSLATE_HU_ENABLED` | main.py, translate.py | master switch for the Hungarian translation step (default `false`) |
 | `TRANSLATE_MODEL` | translate.py | Codex model for translation (default `gpt-6.1-terra`, a pinned id: an alias would make the provenance record a family rather than the model that ran) |
-| `TRANSLATE_MODEL_FALLBACK` | translate.py | model used for the one retry when `TRANSLATE_MODEL` refuses (`SafeguardsRefusalError`; default `gpt-6.2-sol`; empty string disables the retry). Translation never uses the window API |
+| `TRANSLATE_MODEL_FALLBACK` | translate.py | model used for the one retry when `TRANSLATE_MODEL` refuses (`SafeguardsRefusalError`; default `gpt-6.2-sol`; empty string disables the retry). A refusal retry stays on the subscription |
 | `TRANSLATE_TIMEOUT_SECONDS` | translate.py | per-leg timeout for the translation call (default `300`). Applies to EACH leg, so a refusal that falls back doubles it — size systemd's `TimeoutStartSec` against the doubled figure |
 | `VERIFY_DAILY_ENABLED` | main.py, verify.py | master switch for the daily-brief web-verification pass (default `false`; ON in production) |
 | `VERIFY_DAILY_TIMEOUT_SECONDS` | verify.py | its own budget (default `600`) — agentic and tool-driven, so it needs more than a toolless summarize call |
@@ -575,7 +578,7 @@ Every production model call is one `codex exec` call: the OpenAI Codex CLI (npm 
 
 **The runner.** `digest/codex_cli.py`'s `run_exec` is the only place the CLI is run. `summarize.py`'s `run_codex` wraps it for the toolless calls; `verify.py`'s `run_codex_verify` is the one call with web search on. Failures raise `CodexError` with a `reason` of timeout, auth, usage_limit, refusal, cli_exit, cli_error or no_output. The patterns that classify a usage limit and a refusal from the CLI's output have not been observed against a real one, so they are guesses. Errors and logs never carry CLI output, because it can echo the prompt. Each call logs one `codex usage: model=… input_tokens=… output_tokens=…` line; the subscription reports no cost.
 
-**Disabled window fallback.** Only a confirmed allowance failure can pass the intact English window prompt to the same model and effort via the API. See README for the byte limit, shared daily reservation, deferred schema upgrade and recovery constraints. Activation needs a separate decision under ADR 17.
+**Disabled API fallback.** Only confirmed allowance exhaustion can send the original prompt to the API with the same model and effort. Eligible tasks are English windows, daily and weekly briefs, Hungarian translation, daily verification, Positions and Patreon. Context primers stay on the subscription. Only verification uses hosted search, with up to four tool calls and only completed page opens eligible to add links. See README for the byte limit, shared monthly budget, deferred schema upgrade and recovery constraints. Activation needs a separate decision under ADR 17.
 
 **Production behavior.** A call that fails (usage limit, timeout, refusal, empty output) fails that step: the run reports the failure `summarization` for Grafana and the items wait for the next run. `run_model` (was `run_with_fallbacks`) only calls the primary closure, validates its output and labels the `ModelRun`; a failure propagates unchanged. Only translation retries, once on `TRANSLATE_MODEL_FALLBACK`, and only when the model refuses. Translation, verification and context primers stay soft-failing steps. `digest/openrouter.py` is still in the tree, unwired.
 

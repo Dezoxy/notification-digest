@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 from digest.summarize import (
     ModelRun,
+    TextFallback,
     enforce_link_allowlist,
     renumber_citations,
     run_codex,
@@ -165,6 +166,7 @@ def summarize_daily(
     effort: str,
     *,
     now: datetime | None = None,
+    fallback: TextFallback | None = None,
 ) -> tuple[str, ModelRun]:
     """Build the daily prompt, run it through Codex, validate and repair the contract.
 
@@ -228,6 +230,7 @@ def summarize_daily(
         primary_model=model,
         primary_effort=effort,
         validate=validate_output,
+        fallback=(lambda: fallback(prompt, model, timeout_seconds, effort)) if fallback else None,
     )
     output = output.replace("\\u0060", "`")
     output = enforce_link_allowlist(output, allowed_urls)

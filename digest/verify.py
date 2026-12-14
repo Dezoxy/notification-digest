@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 import re
 import urllib.parse
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 from digest.codex_cli import CodexError, run_exec
 from digest.config import codex_subprocess_env
 from digest.summarize import (
+    SummarizeError,
     enforce_link_allowlist,
     renumber_citations,
     strip_tldr_citations,
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "verify-daily.md"
 _BUDAPEST_TZ = ZoneInfo("Europe/Budapest")
+VerificationFallback = Callable[[str, str, int, str], tuple[str, list[str]]]
 
 
 class VerificationUnavailable(Exception):
@@ -57,7 +59,11 @@ class VerificationUnavailable(Exception):
 
 
 def run_codex_verify(
-    prompt: str, model: str, timeout_seconds: int, effort: str
+    prompt: str,
+    model: str,
+    timeout_seconds: int,
+    effort: str,
+    fallback: VerificationFallback | None = None,
 ) -> tuple[str, list[str]]:
     """Run the verify prompt through `codex exec` with live web search.
 
@@ -88,12 +94,19 @@ def run_codex_verify(
     Raises `VerificationUnavailable` -- never `SummarizeError` -- on any
     failure of the call. "The model found nothing to verify" is not a failure:
     it is an empty `visited_urls` with non-empty `text`.
+    When supplied, the API fallback is tried after confirmed subscription
+    allowance exhaustion and must supply the same text and URL provenance.
     """
     try:
         result = run_exec(
             prompt, model, timeout_seconds, effort, codex_subprocess_env(), web_search=True
         )
     except CodexError as exc:
+        if exc.allowance_exhausted and fallback is not None:
+            try:
+                return fallback(prompt, model, timeout_seconds, effort)
+            except SummarizeError:
+                raise VerificationUnavailable("verification API fallback failed") from None
         raise VerificationUnavailable(str(exc)) from None
     return result.text, list(result.opened_urls)
 
@@ -291,6 +304,7 @@ def verify_daily(
     max_web_ops: int,
     *,
     now: datetime | None = None,
+    fallback: VerificationFallback | None = None,
 ) -> tuple[str, set[str]]:
     """Run the verification pass over an already-validated daily draft.
 
@@ -333,7 +347,7 @@ def verify_daily(
     """
     resolved_now = now if now is not None else datetime.now(UTC)
     prompt = build_verify_prompt(draft_body_md, max_web_ops, resolved_now)
-    text, visited_urls = run_codex_verify(prompt, model, timeout_seconds, effort)
+    text, visited_urls = run_codex_verify(prompt, model, timeout_seconds, effort, fallback)
     validate_output(text)
     text = text.replace("\\u0060", "`")
     widened = widen_allowed_urls(allowed_urls, visited_urls)

@@ -22,12 +22,12 @@ class CloudHooks:
     guard: Callable[[], None]
     checkpoint: Callable[[sqlite3.Connection], object]
     failure: Callable[[FailureStage], None] | None = None
-    window_slot: tuple[str, str] | None = None
+    fallback_slot: tuple[str, str] | None = None
 
 
-def window_slot() -> tuple[str, str] | None:
+def fallback_slot() -> tuple[str, str] | None:
     hooks = _hooks.get()
-    return hooks.window_slot if hooks else None
+    return hooks.fallback_slot if hooks else None
 
 
 _hooks: ContextVar[CloudHooks | None] = ContextVar("digest_cloud_hooks", default=None)

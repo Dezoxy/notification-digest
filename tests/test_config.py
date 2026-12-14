@@ -1307,8 +1307,31 @@ def test_window_api_key_requires_opt_in_and_is_redacted(monkeypatch):
     _set_base_env(monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", "private-test-value")
     monkeypatch.delenv("WINDOW_API_FALLBACK_ENABLED", raising=False)
-    assert Config.from_env().window_api_key is None
+    assert Config.from_env().fallback_api_key is None
     monkeypatch.setenv("WINDOW_API_FALLBACK_ENABLED", "true")
     config = Config.from_env()
-    assert config.window_api_key == "private-test-value"
+    assert config.fallback_api_key == "private-test-value"
     assert "private-test-value" not in repr(config)
+
+
+@pytest.mark.parametrize(
+    "task", ["window", "daily", "weekly", "translation", "verification", "positions", "patreon"]
+)
+def test_fallback_opt_ins_are_independent(monkeypatch, task):
+    from digest.window_api import TASK_JOBS, enabled_for_job
+
+    _set_base_env(monkeypatch)
+    for name in TASK_JOBS:
+        monkeypatch.delenv(f"{name.upper()}_API_FALLBACK_ENABLED", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert not Config.from_env().fallback_tasks
+    monkeypatch.setenv(f"{task.upper()}_API_FALLBACK_ENABLED", "true")
+    assert Config.from_env().fallback_api_key is None
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    cfg = Config.from_env()
+    assert cfg.fallback_tasks == {task}
+    assert cfg.fallback_api_key == "fixture-key"
+    assert "fixture-key" not in repr(cfg)
+    from digest.cloud_run import JOBS
+
+    assert {job for job in JOBS if enabled_for_job(cfg, job)} == TASK_JOBS[task]

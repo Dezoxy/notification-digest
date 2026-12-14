@@ -208,7 +208,7 @@ _VALID_VERIFIED_OUTPUT = (
 
 
 def test_verify_daily_success_returns_repaired_text_and_widened_urls(monkeypatch):
-    def fake_run_claude_verify(prompt, model, timeout_seconds, effort):
+    def fake_run_claude_verify(prompt, model, timeout_seconds, effort, fallback):
         return _VALID_VERIFIED_OUTPUT, ["https://fetched.example/x"]
 
     monkeypatch.setattr(verify_mod, "run_codex_verify", fake_run_claude_verify)

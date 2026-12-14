@@ -48,6 +48,7 @@ from pathlib import Path
 from digest.state import Item
 from digest.summarize import (
     SummarizeError,
+    TextFallback,
     run_codex,
     run_model,
     truncate_item_text,
@@ -280,6 +281,7 @@ def summarize_positions(
     recent_coverage: str,
     model: str,
     timeout_seconds: int,
+    fallback: TextFallback | None = None,
 ) -> str | None:
     """Summarize one positions window. Returns None when the window held no news.
 
@@ -310,6 +312,9 @@ def summarize_positions(
         primary_model=model,
         primary_effort=_POSITIONS_EFFORT,
         validate=_validate_positions_output,
+        fallback=(lambda: fallback(prompt, model, timeout_seconds, _POSITIONS_EFFORT))
+        if fallback
+        else None,
     )
     if is_no_signal(output):
         return None

@@ -27,6 +27,7 @@ from digest.state import (
     init_db,
     last_cloud_completion,
 )
+from digest.window_api import WINDOW_JOBS, enabled_for_job
 
 logger = logging.getLogger(__name__)
 JOBS = (
@@ -40,7 +41,6 @@ JOBS = (
     "relay",
     "backup",
 )
-WINDOW_JOBS = frozenset({"daytime", "overnight", "evening"})
 CURSOR_JOBS = WINDOW_JOBS | {"positions", "patreon", "relay"}
 # Jobs that call the model and therefore need the Codex login.
 MODEL_JOBS = frozenset(JOBS) - {"relay", "backup"}
@@ -290,13 +290,14 @@ def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudSt
         )
         conn = connect(cfg.state_db_path)
         # Upgrade once before installing hooks, then persist the complete schema.
-        init_db(conn, window_api=job in WINDOW_JOBS and bool(cfg.window_api_key))
+        fallback_enabled = enabled_for_job(cfg, job)
+        init_db(conn, window_api=fallback_enabled)
         with cloud_context.cloud_execution(
             cloud_context.CloudHooks(
                 watchdog.guard,
                 state.checkpoint,
                 failures.append,
-                (job, slot) if job in WINDOW_JOBS else None,
+                (job, slot) if fallback_enabled else None,
             )
         ):
             cloud_context.checkpoint(conn)

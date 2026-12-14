@@ -589,7 +589,7 @@ class ModelRun:
     """Which model produced a `run_model` call's output, and at what effort.
 
     Persisted with each digest (digest/state.py's `create_digest`'s
-    `provenance` column) and shown on the site. Paid window attempts set
+    `provenance` column) and shown on the site. Paid summaries and translations set
     `fallback` when they supply the accepted output.
     """
 
@@ -598,11 +598,15 @@ class ModelRun:
     fallback: bool = False
 
 
+TextFallback = Callable[[str, str, int, str], tuple[str, ModelRun]]
+
+
 def run_model(
     primary: Callable[[], str],
     primary_model: str,
     primary_effort: str,
     validate: Callable[[str], None] | None = None,
+    fallback: Callable[[], tuple[str, ModelRun]] | None = None,
 ) -> tuple[str, ModelRun]:
     """Call `primary()`, validate its output and report which model produced it.
 
@@ -614,15 +618,20 @@ def run_model(
     would be bypassed and the real CLI would run in tests. `primary_model` and
     `primary_effort` therefore only label the returned `ModelRun`.
 
-    `validate` raises on unusable output: a model can decline in ordinary
-    prose with a successful exit. There is no second model to fall back to,
-    so any failure propagates unchanged, as the exception `primary` or
-    `validate` raised.
+    A confirmed allowance failure can use the fallback. Both outputs go
+    through the same validator before the serving model is reported.
     """
-    output = primary()
+    try:
+        output = primary()
+    except AllowanceExhausted:
+        if fallback is None:
+            raise
+        output, model_run = fallback()
+    else:
+        model_run = ModelRun(model=primary_model, effort=primary_effort)
     if validate is not None:
         validate(output)
-    return output, ModelRun(model=primary_model, effort=primary_effort)
+    return output, model_run
 
 
 def _leading_whitespace_column(line: str) -> int:
@@ -2186,7 +2195,7 @@ def summarize(
     timeout_seconds: int,
     effort: str,
     recent_arcs: str = "",
-    fallback: Callable[[str], tuple[str, ModelRun]] | None = None,
+    fallback: TextFallback | None = None,
 ) -> tuple[str, list[dict[str, str]], list[dict[str, str]], ModelRun]:
     """Build the prompt, run it through Codex, validate and repair the
     contract, and deterministically prepend the collector-failure banner.
@@ -2281,18 +2290,13 @@ def summarize(
     (validated) model output unchanged.
     """
     prompt = build_prompt(items, failed_sources, recent_coverage, recent_arcs)
-    try:
-        output, model_run = run_model(
-            primary=lambda: run_codex(prompt, model, timeout_seconds, effort),
-            primary_model=model,
-            primary_effort=effort,
-            validate=validate_output,
-        )
-    except AllowanceExhausted:
-        if fallback is None:
-            raise
-        output, model_run = fallback(prompt)
-        validate_output(output)
+    output, model_run = run_model(
+        primary=lambda: run_codex(prompt, model, timeout_seconds, effort),
+        primary_model=model,
+        primary_effort=effort,
+        validate=validate_output,
+        fallback=(lambda: fallback(prompt, model, timeout_seconds, effort)) if fallback else None,
+    )
     # extract_arc_keys and extract_deltas both run FIRST, before
     # validate_output or any other pass: see this function's own docstring
     # for why this exact position is the single choke point both the

@@ -17,12 +17,12 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Collection
-from dataclasses import replace
 from pathlib import Path
 
 from digest.summarize import (
     ModelRun,
     SafeguardsRefusalError,
+    TextFallback,
     enforce_link_allowlist,
     run_codex,
     run_model,
@@ -111,6 +111,7 @@ def translate_digest(
     timeout_seconds: int,
     fallback_model: str | None = None,
     effort: str = _TRANSLATE_EFFORT_DEFAULT,
+    fallback: TextFallback | None = None,
 ) -> tuple[str, ModelRun] | None:
     """Translate a validated English digest to Hungarian. Never raises; None on any failure.
 
@@ -194,55 +195,37 @@ def translate_digest(
     the digest's REAL final shape, not a shape still carrying an artifact
     from the fencing defense.
 
-    Returns `(body_md_hu, model_run)`, NOT a bare string, on success -- see
-    `ModelRun`'s own docstring for what `model_run` records.
-    THIS function's `model_run` needs one correction `run_model`
-    itself cannot make: `_primary` below is ITSELF a two-step retry (`model`,
-    then -- on a `SafeguardsRefusalError` -- `fallback_model`), so a
-    success does not always mean `model` produced the output -- it can
-    just as well mean `fallback_model` did, if the retry inside `_primary`
-    is what actually succeeded. `run_model` has no visibility into that
-    inner retry (`primary` is an opaque closure), so this function tracks
-    which of the two actually ran
-    itself (`served_model`, mutated by `_primary` via `nonlocal`) and
-    corrects `model_run.model` after the call, via `dataclasses.replace`,
-    whenever the model that served isn't the one `run_model` was told to
-    label it with. digest/main.py's
-    `_deliver`/`run_daily`/`run_weekly` persist the corrected result
-    unchanged (`create_digest`'s `provenance` column).
+    Returns `(body_md_hu, model_run)` on success. A confirmed allowance failure
+    on the first attempt can use the paid fallback. The refusal retry uses
+    the configured subscription model with the same prompt and effort.
     """
 
     try:
         prompt = build_translate_prompt(body_md)
-
-        # Mutated by `_primary` below (via `nonlocal`) the moment the
-        # `fallback_model` retry actually runs -- see this
-        # function's own docstring for why `run_model` cannot see
-        # or report this on its own, and why this function corrects
-        # `model_run.model` against it after the call returns.
-        served_model = model
-
-        def _primary() -> str:
-            nonlocal served_model
-            try:
-                return run_codex(prompt, model, timeout_seconds, effort=effort)
-            except SafeguardsRefusalError:
-                if not fallback_model:
-                    raise
-                logger.warning(
-                    "translate_digest: %s refused the content; retrying with fallback model %s",
-                    model,
-                    fallback_model,
-                )
-                served_model = fallback_model
-                return run_codex(prompt, fallback_model, timeout_seconds, effort=effort)
-
-        output, model_run = run_model(
-            primary=_primary,
-            primary_model=model,
-            primary_effort=effort,
-            validate=validate_output,
-        )
+        try:
+            output, model_run = run_model(
+                primary=lambda: run_codex(prompt, model, timeout_seconds, effort=effort),
+                primary_model=model,
+                primary_effort=effort,
+                validate=validate_output,
+                fallback=(lambda: fallback(prompt, model, timeout_seconds, effort))
+                if fallback
+                else None,
+            )
+        except SafeguardsRefusalError:
+            if not fallback_model:
+                raise
+            logger.warning(
+                "translate_digest: %s refused the content; retrying with fallback model %s",
+                model,
+                fallback_model,
+            )
+            output, model_run = run_model(
+                primary=lambda: run_codex(prompt, fallback_model, timeout_seconds, effort=effort),
+                primary_model=fallback_model,
+                primary_effort=effort,
+                validate=validate_output,
+            )
     # Broad on purpose, not just SummarizeError: this function's contract is
     # NEVER raises -- translation is cosmetic, and an unanticipated failure
     # shape (an unreadable prompt file, a pathological template, anything
@@ -251,15 +234,6 @@ def translate_digest(
     except Exception as exc:
         logger.warning("translate_digest: translation failed: %s", type(exc).__name__)
         return None
-
-    if model_run.model != served_model:
-        # `run_model` labeled the call with `model` (the
-        # only identity it was told about), but `_primary`'s own inner
-        # safeguards-refusal retry is what actually served this call -- fix
-        # the label up to the model that really produced `output`. See this
-        # function's own docstring for the full "why run_model
-        # can't do this itself" reasoning.
-        model_run = replace(model_run, model=served_model)
 
     output = output.replace("\\u0060", "`")
     return enforce_link_allowlist(output, allowed_urls), model_run
