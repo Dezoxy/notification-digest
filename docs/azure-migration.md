@@ -222,6 +222,13 @@ tracked [image.auto.tfvars.json](../infra/azure/image.auto.tfvars.json) (see
 to the new vault. Secret values never enter Terraform inputs or managed secret
 resources. Do not configure `TF_API_TOKEN` for this Azure stack.
 
+Azure model and effort settings live in [main.tf](../infra/azure/main.tf).
+The tracked settings override existing private `app_env` values on all nine jobs.
+Astra uses medium effort for editorial work and low for Hungarian translation.
+Verification and context use the same editorial model. The translation refusal
+retry stays off. Change these settings through a reviewed Terraform plan and
+manual apply. An image-only release cannot apply environment changes.
+
 A GitHub secret cannot be read back, so the working copy of
 `AZURE_TERRAFORM_VARS_JSON` is a private file kept outside the repository. To
 change a value, edit that file and run:

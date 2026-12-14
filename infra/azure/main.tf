@@ -15,6 +15,26 @@ locals {
     name = lower(replace(name, "_", "-"))
     url  = "${azurerm_key_vault.digest.vault_uri}secrets/${secret_name}"
   } }
+  # Keep private overrides from selecting a different model for a single task.
+  model_env = {
+    CODEX_MODEL      = "gpt-6.3-astra"
+    CODEX_EFFORT     = "medium"
+    TRANSLATE_MODEL  = "gpt-6.3-astra"
+    TRANSLATE_EFFORT = "low"
+  }
+  # Leave optional settings absent when the application defaults already apply.
+  optional_model_env = {
+    VERIFY_DAILY_MODEL       = local.model_env.CODEX_MODEL
+    VERIFY_DAILY_EFFORT      = local.model_env.CODEX_EFFORT
+    CONTEXT_MODEL            = local.model_env.CODEX_MODEL
+    TRANSLATE_MODEL_FALLBACK = ""
+  }
+  job_env = merge(
+    var.app_env,
+    local.model_env,
+    { for k, v in local.optional_model_env : k => v if contains(keys(var.app_env), k) },
+    local.cloud_env,
+  )
   cloud_env = {
     DIGEST_CLOUD_ACCOUNT_URL        = azurerm_storage_account.state.primary_blob_endpoint
     DIGEST_CLOUD_CONTAINER          = azurerm_storage_container.state.name
@@ -198,7 +218,7 @@ resource "azurerm_container_app_job" "digest" {
       command = ["python", "-m", "digest.cloud_run"]
       args    = [each.key]
       dynamic "env" {
-        for_each = merge(var.app_env, local.cloud_env, each.key == "backup" ? local.backup_env : {})
+        for_each = merge(local.job_env, each.key == "backup" ? local.backup_env : {})
         content {
           name = env.key
           # Not secrets, but personal (chat ids, addresses), and this repository's
@@ -223,7 +243,7 @@ resource "azurerm_container_app_job" "digest" {
       error_message = "Scheduled activation requires a verified migration image; baseline 0.28.0 has no cloud runner."
     }
     precondition {
-      condition     = length(setintersection(toset(keys(var.app_env)), toset(keys(var.secret_names)))) == 0
+      condition     = length(setintersection(toset(keys(local.job_env)), toset(keys(var.secret_names)))) == 0
       error_message = "An environment variable must have exactly one nonsecret value or secret reference."
     }
   }
