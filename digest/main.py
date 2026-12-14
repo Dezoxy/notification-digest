@@ -95,6 +95,7 @@ from digest.summarize import (
 from digest.translate import translate_digest
 from digest.verify import VerificationUnavailable, verify_daily
 from digest.weekly import summarize_weekly
+from digest.window_api import window_fallback
 
 # How far back _deliver looks for prior digests when building the
 # {{RECENT_COVERAGE}} prompt block (digest/summarize.py's
@@ -502,6 +503,11 @@ def _deliver(
             cfg.codex_timeout_seconds,
             cfg.codex_effort,
             recent_arcs=recent_arcs,
+            **(
+                {"fallback": lambda prompt: window_fallback(conn, cfg, prompt)}
+                if cfg.window_api_key
+                else {}
+            ),
         )
     except SummarizeError as exc:
         logger.error("summarization failed: %s", exc)

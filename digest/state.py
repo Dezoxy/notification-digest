@@ -401,26 +401,28 @@ def connect(db_path: str) -> sqlite3.Connection:
 #
 # Version 9 (connector lanes): adds `digests.connector_pending` -- see
 # `_migrate_add_connector_pending_column` and init_db's `if version < 9:` step.
-_LATEST_SCHEMA_VERSION = 9
+# Version 10 (window API fallback): adds `window_api_reservations` on opt-in.
+_BASE_SCHEMA_VERSION = 9
+_LATEST_SCHEMA_VERSION = 10
 
 
-def init_db(conn: sqlite3.Connection) -> None:
-    """Create/upgrade the schema to `_LATEST_SCHEMA_VERSION`. Safe to call repeatedly.
+def init_db(conn: sqlite3.Connection, *, window_api: bool = False) -> None:
+    """Create or upgrade the schema, opting in to window API state at version 10.
 
     Version 0 (SQLite's own default for a database that has never had
     `PRAGMA user_version` set) covers two very different cases at once: a
     brand-new database with no `items` table at all, and every legacy
     database created before this versioning scheme existed. `fresh`
     distinguishes them by checking `items`' presence before _SCHEMA runs --
-    a fresh DB is created directly at the latest shape by _SCHEMA and needs
+    a fresh DB is created directly at the base shape by _SCHEMA and needs
     no migrations; a legacy DB gets the full probe-style bootstrap chain
     that used to run unconditionally on every init_db call (each step still
     idempotent, still individually guarded), ending with the CHECK-removal
     rebuild (`_migrate_drop_source_checks`) so an old two- or five-value-CHECK
     database ends up at the exact same checkless shape as a fresh one.
 
-    Once at `_LATEST_SCHEMA_VERSION`, every later init_db call takes the
-    fast path at the top and returns immediately -- O(1) instead of the nine
+    At or above the requested version, later init_db calls take the
+    fast path at the top and return immediately -- O(1) instead of the nine
     schema probes (`PRAGMA table_info` / `sqlite_master` lookups) the old
     unconditional-chain version paid on every single call, fresh or not.
 
@@ -450,8 +452,6 @@ def init_db(conn: sqlite3.Connection) -> None:
     silently query/write columns this code doesn't know about.
     """
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version == _LATEST_SCHEMA_VERSION:
-        return
     if version > _LATEST_SCHEMA_VERSION:
         raise RuntimeError(
             f"database schema version {version} is newer than this code's "
@@ -459,6 +459,9 @@ def init_db(conn: sqlite3.Connection) -> None:
             "run older code against a database a newer release already "
             "migrated; upgrade before pointing this code at it"
         )
+    target_version = _LATEST_SCHEMA_VERSION if window_api else _BASE_SCHEMA_VERSION
+    if version >= target_version:
+        return
 
     fresh = _table_ddl(conn, "items") is None
     conn.executescript(_SCHEMA)
@@ -558,7 +561,14 @@ def init_db(conn: sqlite3.Connection) -> None:
     if version < 9:
         _migrate_add_connector_pending_column(conn)
 
-    conn.execute(f"PRAGMA user_version = {_LATEST_SCHEMA_VERSION}")
+    if window_api and version < 10:
+        conn.execute("""CREATE TABLE IF NOT EXISTS window_api_reservations (
+            job TEXT NOT NULL, slot TEXT NOT NULL, attempt_day TEXT NOT NULL,
+            reserved_cents INTEGER NOT NULL CHECK(reserved_cents > 0),
+            PRIMARY KEY(job, slot)
+        )""")
+
+    conn.execute(f"PRAGMA user_version = {target_version}")
     conn.commit()
 
 

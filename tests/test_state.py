@@ -1148,7 +1148,7 @@ def test_init_db_migrates_pre_reddit_source_check_with_preexisting_rows(tmp_path
 # --- source CHECK dropped entirely; PRAGMA user_version schema versioning ---
 
 
-def test_fresh_db_has_no_source_check_and_is_stamped_at_latest_version(conn):
+def test_fresh_db_has_no_source_check_and_is_stamped_at_base_version(conn):
     items_ddl = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items'"
     ).fetchone()[0]
@@ -1162,10 +1162,39 @@ def test_fresh_db_has_no_source_check_and_is_stamped_at_latest_version(conn):
     assert "CHECK (source" not in items_ddl
     assert "CHECK (source" not in cursors_ddl
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+    assert (
+        conn.execute(
+            "SELECT name FROM sqlite_master WHERE name = 'window_api_reservations'"
+        ).fetchone()
+        is None
+    )
 
     # Fast path: a second call is a no-op and leaves the version unchanged.
     init_db(conn)
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_window_api_schema_is_opt_in_and_survives_disabling(tmp_path: Path, existing: bool):
+    db_path = str(tmp_path / "state.db")
+    conn = connect(db_path)
+    if existing:
+        init_db(conn)
+    init_db(conn, window_api=True)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
+    conn.execute(
+        "INSERT INTO window_api_reservations (job, slot, attempt_day, reserved_cents) "
+        "VALUES ('daytime', '2026-12-14T06:00:00+00:00', '2026-12-14', 1)"
+    )
+    conn.commit()
+    conn.close()
+
+    conn = connect(db_path)
+    init_db(conn)
+    init_db(conn, window_api=True)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
+    assert conn.execute("SELECT reserved_cents FROM window_api_reservations").fetchone()[0] == 1
+    conn.close()
 
 
 def test_items_table_accepts_unknown_source_at_the_sql_level_post_migration(conn):
@@ -1366,14 +1395,15 @@ def test_init_db_migrates_v3_db_predating_arc_context_table_by_adding_it(tmp_pat
     old_conn.close()
 
 
-def test_init_db_raises_runtime_error_when_db_version_is_newer_than_latest(conn):
+@pytest.mark.parametrize("window_api", [False, True])
+def test_init_db_raises_runtime_error_when_db_version_is_newer_than_latest(conn, window_api):
     # A database stamped by a NEWER release than this code knows about --
     # running old code against it is undefined, so init_db must refuse
     # rather than silently query/write columns it doesn't know about.
-    conn.execute("PRAGMA user_version = 999")
+    conn.execute("PRAGMA user_version = 11")
 
-    with pytest.raises(RuntimeError):
-        init_db(conn)
+    with pytest.raises(RuntimeError, match="schema version 11 is newer"):
+        init_db(conn, window_api=window_api)
 
 
 # --- site_published / telegram_sent columns (delivery-channels feature) ---

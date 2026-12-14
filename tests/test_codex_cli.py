@@ -14,6 +14,7 @@ from digest.codex_cli import (
     run_exec,
     validate_model_id,
 )
+from digest.summarize import AllowanceExhausted, SummarizeError, run_codex
 
 
 def _jsonl(*events) -> str:
@@ -270,9 +271,19 @@ def test_run_exec_timeout_raises_codex_error(monkeypatch):
         (1, "unexpected status 401 Unauthorized: Missing bearer", "auth"),
         (1, "Your refresh token was already used", "auth"),
         (1, "You've hit your usage limit", "usage_limit"),
+        (1, "You’ve hit your usage limit. Try again at Dec 11th, 2026 1:35 AM.", "usage_limit"),
+        (
+            1,
+            "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage "
+            "to purchase more credits or try again later.",
+            "usage_limit",
+        ),
         (1, "unexpected status 429 Too Many Requests", "usage_limit"),
         (1, "This request was flagged as a possible usage policy violation", "refusal"),
         (1, "The 'gpt-6.2-terra' model is not supported", "cli_exit"),
+        (1, "Usage policy violation: you have hit your usage limit", "usage_limit"),
+        (1, "quota service timed out", "usage_limit"),
+        (1, "401: You have hit your usage limit", "auth"),
         (0, "stream closed", "cli_error"),
     ],
 )
@@ -287,6 +298,7 @@ def test_run_exec_classifies_a_failed_turn(monkeypatch, returncode, message, rea
     with pytest.raises(CodexError) as excinfo:
         run_exec("prompt", "gpt-6.2-sol", 30, "high", {})
     assert excinfo.value.reason == reason
+    assert excinfo.value.allowance_exhausted is message.startswith("You’ve hit your usage limit.")
 
 
 @pytest.mark.parametrize(
@@ -319,3 +331,58 @@ def test_run_exec_error_never_quotes_cli_output_or_the_prompt(monkeypatch):
     assert "SECRET" not in message
     assert f"{len(stdout)} chars" in message
     assert f"{len('SECRET-STDERR')} chars" in message
+
+
+_ALLOWANCE_MESSAGE = "You’ve hit your usage limit. Try again later."
+_ALLOWANCE_NOTICE = {"type": "error", "message": _ALLOWANCE_MESSAGE}
+_ALLOWANCE_FAILURE = {"type": "turn.failed", "error": {"message": _ALLOWANCE_MESSAGE}}
+
+
+@pytest.mark.parametrize(
+    "returncode, stdout, confirmed",
+    [
+        (1, _jsonl(_ALLOWANCE_FAILURE), True),
+        (1, _jsonl({"type": "turn.started"}, _ALLOWANCE_NOTICE, _ALLOWANCE_FAILURE), True),
+        (1, _jsonl(_DONE, _ALLOWANCE_FAILURE), False),
+        (1, _jsonl(_ALLOWANCE_FAILURE, _DONE), False),
+        (1, _jsonl(_ALLOWANCE_FAILURE, _ALLOWANCE_FAILURE), False),
+        (1, "{broken\n" + _jsonl(_ALLOWANCE_FAILURE), False),
+        (1, _jsonl([], _ALLOWANCE_FAILURE), False),
+        (1, _jsonl({"type": "thread.started"}, _ALLOWANCE_FAILURE), False),
+        (1, _jsonl({"type": "error", "message": []}, _ALLOWANCE_FAILURE), False),
+        (
+            1,
+            _jsonl(
+                {
+                    "type": "item.completed",
+                    "item": {"id": "item_0", "type": "error", "message": "unexpected error"},
+                },
+                _ALLOWANCE_FAILURE,
+            ),
+            False,
+        ),
+        (
+            1,
+            _jsonl({"type": "error", "message": "content policy refusal"}, _ALLOWANCE_FAILURE),
+            False,
+        ),
+        (0, _jsonl(_ALLOWANCE_FAILURE), False),
+        (-9, _jsonl(_ALLOWANCE_FAILURE), False),
+    ],
+)
+def test_allowance_failure_requires_a_consistent_failed_turn(
+    monkeypatch, returncode, stdout, confirmed
+):
+    monkeypatch.setattr(
+        codex_cli.subprocess,
+        "run",
+        lambda *a, **k: _completed(returncode=returncode, stdout=stdout),
+    )
+    with pytest.raises(CodexError) as excinfo:
+        run_exec("prompt", "gpt-6.2-sol", 30, "high", {})
+    assert excinfo.value.reason == "usage_limit"
+    assert excinfo.value.allowance_exhausted is confirmed
+
+    with pytest.raises(SummarizeError) as wrapped:
+        run_codex("prompt", "gpt-6.2-sol", 30, "high")
+    assert type(wrapped.value) is (AllowanceExhausted if confirmed else SummarizeError)

@@ -153,11 +153,31 @@ deploy time and must never be committed or logged.
 | `POSITIONS_KEYWORDS` | Free-text terms (min 4 chars) that claim an item from **any** source, so the project's news is pulled out of general channels and feeds too. Keep them distinctive — cashtags and proper names, never a bare `ASI`/`FET`; an over-broad term can make unrelated stories vanish from every channel. |
 | `RELAY_TG_CHANNELS` | Telegram usernames (no `@`) whose new posts the `relay` run mode forwards verbatim into the hub topic via the user session. Requires a numeric `TELEGRAM_NOTIFY_CHAT_ID`. The bot token is optional but recommended: without it the forwards arrive **silently for you**, since Telegram never notifies an account about its own messages. |
 
-**Summarization** — every model call is one `codex exec` call (the OpenAI
-Codex CLI) on the owner's ChatGPT subscription. There is no API key, no
-pay-per-token path and no second provider: a call that fails (usage limit,
-timeout, refusal, empty output) fails that step, the run reports the failure
-and the items wait for the next run. Only the translation pass retries, once,
+**Summarization** uses signed-in `codex exec` first. The default remains
+subscription-only. A recognized allowance-exhausted failure can use the
+opt-in OpenAI API path for English window summaries in leased cloud jobs.
+It requires both `WINDOW_API_FALLBACK_ENABLED=true` and `OPENAI_API_KEY`.
+Terraform prohibits injecting that key into the deployed jobs (ADR 17).
+
+Only daytime, evening and overnight can use the fallback. It requires the
+same model and effort as the subscription window (`gpt-6.2-sol`, `high`).
+A change to either blocks the attempt pending pricing review. The API gets
+the original prompt, including source content, with storage disabled
+(`store: false`). Prompts over 280,000 UTF-8 bytes stay queued intact.
+The 16,384 completion tokens include reasoning. At the [published standard
+rates](https://developers.openai.com/api/docs/models/gpt-6.2-sol), even
+long-context pricing fits the $5 reservation. Recheck rates before activation.
+
+All three jobs share one $5 reservation per UTC day of the attempt. This
+is a local allowance, not a provider billing limit. The job checkpoints
+the reservation before sending. A timeout consumes the slot permanently
+in that state and a failed summary leaves its items queued. Restoring
+an older backup can lose reservations. Keep the fallback disabled during
+recovery until prior attempts are reconciled. The first enabled window
+job upgrades SQLite from v9 to v10. Disabling it retains v10, so after
+activation roll back only to a v10-aware image.
+
+The separate subscription translation pass can retry once
 on `TRANSLATE_MODEL_FALLBACK` when the model refuses. `codex exec` runs a
 coding agent, so every call is locked down in `digest/codex_cli.py`: read-only
 sandbox, no user config or rules, no shell, and no web access except in
