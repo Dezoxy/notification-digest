@@ -12,7 +12,7 @@
     "deploy:preview": "wrangler versions upload"
   },
   "devDependencies": {
-    "prettier": "3.10.2",
-    "wrangler": "4.172.1"
+    "prettier": "3.10.3",
+    "wrangler": "4.173.1"
   }
 }
