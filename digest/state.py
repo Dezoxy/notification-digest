@@ -401,13 +401,13 @@ def connect(db_path: str) -> sqlite3.Connection:
 #
 # Version 9 (connector lanes): adds `digests.connector_pending` -- see
 # `_migrate_add_connector_pending_column` and init_db's `if version < 9:` step.
-# Version 10 (window API fallback): adds `window_api_reservations` on opt-in.
+# Version 10 (API fallback): adds `window_api_reservations` on opt-in.
 _BASE_SCHEMA_VERSION = 9
 _LATEST_SCHEMA_VERSION = 10
 
 
 def init_db(conn: sqlite3.Connection, *, window_api: bool = False) -> None:
-    """Create or upgrade the schema, opting in to window API state at version 10.
+    """Create or upgrade the schema, opting in to API reservation state at version 10.
 
     Version 0 (SQLite's own default for a database that has never had
     `PRAGMA user_version` set) covers two very different cases at once: a

@@ -502,7 +502,8 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
 
     cfg = replace(
         _config(),
-        window_api_key="fixture",
+        fallback_api_key="fixture",
+        fallback_tasks=frozenset({"window"}),
         email_enabled=False,
         site_publish_url="https://site.example/ingest",
         site_ingest_key="mock",
@@ -545,7 +546,8 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
     clock.now.return_value = datetime(2026, 7, 5, 12, tzinfo=UTC)
     monkeypatch.setattr(window_api, "datetime", clock)
 
-    def complete(key, prompt, timeout):
+    def complete(key, prompt, timeout, model, effort):
+        assert (model, effort) == ("gpt-6.2-sol", "high")
         assert prompt == primary.call_args.args[0]
         assert (
             durable.execute(
@@ -590,7 +592,7 @@ def test_failed_summary_can_recover_persisted_items_without_duplicate_delivery(
         telegram.assert_not_called()
 
         api.assert_not_called()
-        assert run_job("daytime", cloud, replace(cfg, window_api_key=None), slot, state) is False
+        assert run_job("daytime", cloud, replace(cfg, fallback_api_key=None), slot, state) is False
         api.assert_not_called()
         assert run_job("daytime", cloud, cfg, slot, state) is False
         # Restoring on the next UTC day must still block the same edition.
@@ -743,34 +745,106 @@ def test_daytime_reports_a_stale_backup_without_failing(
         assert "failure_stage=backup_stale" in caplog.text
 
 
-def test_window_budget_is_shared_across_jobs_and_checkpoint_is_required(conn, monkeypatch):
+def _window_attempt(conn, cfg, prompt):
+    from digest.window_api import fallback_options
+
+    return fallback_options(conn, cfg, "window")["fallback"](
+        prompt, cfg.codex_model, cfg.codex_timeout_seconds, cfg.codex_effort
+    )
+
+
+def test_window_budget_is_shared_across_jobs_in_utc_month(conn, monkeypatch):
     from digest import window_api
     from digest.summarize import SummarizeError
 
     init_db(conn, window_api=True)
     api = Mock(return_value="body")
     monkeypatch.setattr(window_api, "_complete", api)
-    cfg = replace(_config(), window_api_key="fixture")
-    with cloud_execution(CloudHooks(Mock(), Mock(), window_slot=("daytime", "slot"))):
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
+    monkeypatch.setattr(window_api, "datetime", clock)
+    cfg = replace(_config(), fallback_api_key="fixture", fallback_tasks=frozenset({"window"}))
+
+    with cloud_execution(CloudHooks(Mock(), Mock(), fallback_slot=("daytime", "one"))):
         with pytest.raises(SummarizeError, match="byte limit"):
-            window_api.window_fallback(conn, cfg, "é" * 140_001)
+            _window_attempt(conn, cfg, "é" * 140_001)
         for override in ({"codex_model": "gpt-other"}, {"codex_effort": "low"}):
             with pytest.raises(SummarizeError, match="pricing"):
-                window_api.window_fallback(conn, replace(cfg, **override), "input")
-        window_api.window_fallback(conn, cfg, "é" * 140_000)
-    assert conn.execute("SELECT reserved_cents FROM window_api_reservations").fetchone()[0] == 500
-    for job in ("evening", "overnight"):
-        with cloud_execution(CloudHooks(Mock(), Mock(), window_slot=(job, "slot"))):
-            with pytest.raises(SummarizeError, match="budget"):
-                window_api.window_fallback(conn, cfg, "input")
-    assert api.call_count == 1
+                _window_attempt(conn, replace(cfg, **override), "input")
+        _window_attempt(conn, cfg, "é" * 140_000)
+    with cloud_execution(CloudHooks(Mock(), Mock(), fallback_slot=("evening", "two"))):
+        _window_attempt(conn, cfg, "input")
 
-    conn.execute("UPDATE window_api_reservations SET attempt_day = '2000-01-01'")
-    conn.commit()
-    hooks = CloudHooks(Mock(), Mock(side_effect=RuntimeError), window_slot=("overnight", "slot"))
+    large, small = (
+        row[0]
+        for row in conn.execute("SELECT reserved_cents FROM window_api_reservations ORDER BY slot")
+    )
+    assert 0 < small < large < 200
+    assert small < 100
+    with conn:
+        conn.execute(
+            "INSERT INTO window_api_reservations VALUES (?, ?, ?, ?)",
+            ("overnight", "legacy", "2026-12-01", 10_000 - large - 2 * small),
+        )
+
+    with cloud_execution(CloudHooks(Mock(), Mock(), fallback_slot=("overnight", "three"))):
+        _window_attempt(conn, cfg, "input")
+    assert (
+        conn.execute("SELECT SUM(reserved_cents) FROM window_api_reservations").fetchone()[0]
+        == 10_000
+    )
+    with cloud_execution(CloudHooks(Mock(), Mock(), fallback_slot=("daytime", "four"))):
+        with pytest.raises(SummarizeError, match="budget"):
+            _window_attempt(conn, cfg, "input")
+    assert api.call_count == 3
+
+    clock.now.return_value = datetime(2027, 1, 1, tzinfo=UTC)
+    with cloud_execution(CloudHooks(Mock(), Mock(), fallback_slot=("daytime", "one"))):
+        with pytest.raises(SummarizeError, match="reserved"):
+            _window_attempt(conn, cfg, "input")
+    with cloud_execution(CloudHooks(Mock(), Mock(), fallback_slot=("daytime", "four"))):
+        _window_attempt(conn, cfg, "input")
+    assert api.call_count == 4
+
+
+def test_window_api_requires_successful_checkpoint(conn, monkeypatch):
+    from digest import window_api
+
+    init_db(conn, window_api=True)
+    api = Mock(return_value="body")
+    monkeypatch.setattr(window_api, "_complete", api)
+    cfg = replace(_config(), fallback_api_key="fixture", fallback_tasks=frozenset({"window"}))
+    hooks = CloudHooks(Mock(), Mock(side_effect=RuntimeError), fallback_slot=("overnight", "slot"))
     with cloud_execution(hooks), pytest.raises(CloudSafetyError):
-        window_api.window_fallback(conn, cfg, "input")
-    assert api.call_count == 1
+        _window_attempt(conn, cfg, "input")
+    api.assert_not_called()
+
+
+def test_window_api_blocks_call_when_utc_month_changes_at_checkpoint(conn, monkeypatch):
+    from digest import window_api
+    from digest.summarize import SummarizeError
+
+    init_db(conn, window_api=True)
+    api = Mock(return_value="body")
+    monkeypatch.setattr(window_api, "_complete", api)
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 12, 31, 23, 59, tzinfo=UTC)
+    monkeypatch.setattr(window_api, "datetime", clock)
+
+    def advance_clock(_conn):
+        clock.now.return_value = datetime(2027, 1, 1, tzinfo=UTC)
+
+    hooks = CloudHooks(Mock(), advance_clock, fallback_slot=("overnight", "slot"))
+    with cloud_execution(hooks), pytest.raises(SummarizeError, match="UTC month changed"):
+        _window_attempt(
+            conn,
+            replace(_config(), fallback_api_key="fixture", fallback_tasks=frozenset({"window"})),
+            "input",
+        )
+    api.assert_not_called()
+    assert conn.execute("SELECT attempt_day FROM window_api_reservations").fetchone()[0] == (
+        "2026-12-31"
+    )
 
 
 @pytest.mark.parametrize("status,reason", [(429, "HTTP 429"), (200, "invalid response")])
@@ -786,10 +860,14 @@ def test_window_api_failure_suppresses_private_response(conn, monkeypatch, statu
         b'{"choices":[{"finish_reason":"length","message":{"content":"private"}}]}'
     )
     monkeypatch.setattr(window_api, "HTTPSConnection", Mock(return_value=client))
-    with cloud_execution(CloudHooks(Mock(), Mock(), window_slot=("daytime", "slot"))):
+    with cloud_execution(CloudHooks(Mock(), Mock(), fallback_slot=("daytime", "slot"))):
         with pytest.raises(SummarizeError, match=reason) as exc:
-            window_api.window_fallback(
-                conn, replace(_config(), window_api_key="fixture"), "private"
+            _window_attempt(
+                conn,
+                replace(
+                    _config(), fallback_api_key="fixture", fallback_tasks=frozenset({"window"})
+                ),
+                "private",
             )
     assert "private" not in str(exc.value)
     client.request.assert_called_once()
@@ -808,7 +886,7 @@ def test_window_api_wire_request_uses_pinned_standard_text_model(monkeypatch):
     factory = Mock(return_value=client)
     monkeypatch.setattr(window_api, "HTTPSConnection", factory)
     prompt = "Exact input \u2603\n"
-    assert window_api._complete("fixture", prompt, 30) == "ok"
+    assert window_api._complete("fixture", prompt, 30, "gpt-6.2-sol", "high") == "ok"
     factory.assert_called_once_with("api.openai.com", timeout=30)
     assert client.request.call_count == 1
     assert client.request.call_args.args == ("POST", "/v1/chat/completions")
@@ -821,3 +899,75 @@ def test_window_api_wire_request_uses_pinned_standard_text_model(monkeypatch):
         "reasoning_effort": "high",
     }
     client.close.assert_called_once()
+
+
+def test_window_flag_cannot_enable_other_tasks(conn):
+    from digest.window_api import TASK_JOBS, fallback_options
+
+    cfg = replace(_config(), fallback_api_key="fixture", fallback_tasks=frozenset({"window"}))
+    assert fallback_options(conn, cfg, "window") == {}
+    for job in (
+        "daytime",
+        "overnight",
+        "evening",
+        "daily",
+        "weekly",
+        "patreon",
+        "positions",
+        "relay",
+        "backup",
+    ):
+        with cloud_execution(CloudHooks(Mock(), Mock(), fallback_slot=(job, "slot"))):
+            offered = {task for task in TASK_JOBS if fallback_options(conn, cfg, task)}
+            assert offered == ({"window"} if job in {"daytime", "overnight", "evening"} else set())
+
+
+def test_all_fallback_tasks_share_one_monthly_budget(conn, monkeypatch):
+    from digest import window_api
+    from digest.summarize import SummarizeError
+
+    init_db(conn, window_api=True)
+    cfg = replace(
+        _config(), fallback_api_key="fixture", fallback_tasks=frozenset(window_api.TASK_JOBS)
+    )
+    api = Mock(return_value="body")
+    monkeypatch.setattr(window_api, "_complete", api)
+    verification = Mock(return_value=("verified", []))
+    monkeypatch.setattr("digest.verify_api.complete_verification", verification)
+
+    def attempt(job, task, post=""):
+        with cloud_execution(CloudHooks(Mock(), Mock(), fallback_slot=(job, "slot"))):
+            callback = window_api.fallback_options(conn, cfg, task, post)["fallback"]
+            return callback(
+                "text",
+                cfg.translate_model if task == "translation" else cfg.codex_model,
+                60,
+                "medium" if task == "patreon" else "high",
+            )
+
+    for job, task in (
+        ("daytime", "window"),
+        ("daily", "daily"),
+        ("weekly", "weekly"),
+        ("daily", "translation"),
+        ("daily", "verification"),
+        ("positions", "positions"),
+    ):
+        attempt(job, task)
+    attempt("patreon", "patreon", "one")
+    attempt("patreon", "patreon", "two")
+    with pytest.raises(SummarizeError, match="reserved"):
+        attempt("patreon", "patreon", "one")
+    total, day = conn.execute(
+        "SELECT SUM(reserved_cents), MAX(attempt_day) FROM window_api_reservations"
+    ).fetchone()
+    assert total == 6 * 26 + 13 + 600
+    with conn:
+        conn.execute(
+            "INSERT INTO window_api_reservations VALUES (?,?,?,?)",
+            ("previous", "slot", day, 10000 - total),
+        )
+    with pytest.raises(SummarizeError, match="budget"):
+        attempt("weekly", "translation")
+    assert api.call_count == 7
+    verification.assert_called_once()

@@ -1007,7 +1007,7 @@ not here** — the `PLAN.md §11.x` citations in `schema.sql`, the worker source
   digest has a Hungarian version). A leg a fallback model served in place of
   the primary call is marked with `↻` and a muted chip — the same "glyph is the
   marker, not color" posture as the source key's failed-source pills. The marker follows the stored flag even when the
-  optional window API uses the same model as Codex. Model ids are shown by short name
+  optional API fallback uses the same model as Codex. Model ids are shown by short name
   (`claude-opus-5` as "Opus 5", `openai/gpt-5.6-terra` as "GPT-5.6 Terra",
   `gpt-6.2-sol` as "GPT-6.2 Sol" — see
   `modelDisplayName`), with the exact id kept as a hover tooltip; an id the

@@ -6,7 +6,7 @@ X/Twitter notifications (twifork — a maintained twikit fork that still imports
 as `twikit` — cookie session, unofficial API, ToS risk accepted by the owner),
 plus RSS/Polymarket/Hacker News collectors, tracks state in SQLite,
 summarizes new items with the Codex CLI headless (`codex exec`, on the owner's
-ChatGPT subscription, with an opt-in allowance-only API fallback for English windows), and
+ChatGPT subscription, with a disabled allowance-only API fallback), and
 delivers a structured digest with deep links. Two lanes run outside that cascade on their
 own schedules and into their own Telegram topics: `patreon` (one paid post per
 message) and `positions` (the tracked-project tracker, silent when nothing
@@ -259,9 +259,10 @@ finds nothing but the image of all nine jobs changed (see
 through the manual plan/apply. So merged shipped code reaches Azure without a
 manual step. Every schedule change and every non-image infrastructure change
 stays manual: a tag or merge alone never changes an Azure schedule.
-Keep Codex subscription-only. The disabled English window fallback in
-`digest/window_api.py` is the only approved metered code path. Do not enable
-it or provision an API key without a separate production decision.
+Keep Codex subscription-only. API fallback is limited to English windows,
+daily and weekly briefs, Hungarian translation, daily verification, Positions
+and Patreon. Only verification can use hosted search. Do not enable fallback
+or provision an API key without a separate production decision.
 The Codex CLI and Node are pinned in the `Dockerfile` and bumped
 by Renovate; a bump can rename the features CI checks (`DISABLED_FEATURES`),
 so check subscription and editorial behavior after one. The login is the Key

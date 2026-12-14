@@ -121,12 +121,16 @@ once the owner observed the community doesn't react or reply on Telegram at all
 - Every digest records which model actually produced it ([ADR
   2](../decisions/0002-summarizer-fallback-chain.md)). The provenance still has a
   `fallback` field. Older digests retain their Claude and OpenRouter history.
-- The English window API fallback ships disabled. ADR 17 still governs
+- API fallback ships disabled for windows, daily and weekly briefs,
+  Hungarian translation, verification, Positions and Patreon. Only daily
+  verification can use hosted web search. Only completed page opens can
+  expand the citation allowlist. The seven independent switches share one
+  $100 reservation limit per UTC calendar month. ADR 17 still governs
   production. Azure blocks API keys and the subscription login stays isolated.
   Enabling the fallback requires a separate decision on credentials, prompt
-  processing, pricing and recovery. Only an enabled window job upgrades
-  SQLite to v10. An accepted API result sets `fallback` even though it uses
-  the same model and reasoning effort as the subscription call.
+  processing, pricing and recovery. Only an enabled eligible job upgrades
+  SQLite to v10. Summary and translation provenance marks an accepted API
+  result with `fallback` even though it uses the same model and effort.
 
 ### What doesn't (yet)
 
