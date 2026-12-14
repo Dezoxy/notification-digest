@@ -195,8 +195,10 @@ The first eligible job with a switch and key upgrades SQLite from v9 to
 v10. Disabling retains v10. After activation use a rollback image that
 understands both the schema and the monthly budget.
 
-The separate subscription translation pass can retry once
-on `TRANSLATE_MODEL_FALLBACK` when the model refuses. `codex exec` runs a
+[Azure Terraform](infra/azure/main.tf) pins Astra at medium effort and
+translation at low, overriding private model settings. Azure leaves the
+refusal retry off. Other deployments can set a distinct
+`TRANSLATE_MODEL_FALLBACK` for one subscription retry after a refusal. `codex exec` runs a
 coding agent, so every call is locked down in `digest/codex_cli.py`: read-only
 sandbox, no user config or rules, no shell, and no web access except in
 `verify.py`, the one call that needs it. The login is a file the CLI rewrites;
