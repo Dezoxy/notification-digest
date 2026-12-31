@@ -1,6 +1,6 @@
 import pytest
 
-from digest.config import CloudConfig, Config, ConfigError
+from digest.config import CloudConfig, Config, ConfigError, club_login_settings
 
 _REQUIRED_ENV = {
     "TG_API_ID": "12345",
@@ -1115,6 +1115,7 @@ def test_patreon_is_disabled_when_neither_var_is_set(monkeypatch):
     assert cfg.patreon_session_cookie == ""
     assert cfg.club_trigger_url == cfg.club_trigger_token == ""
     assert cfg.club_after_url == ""
+    assert cfg.club_login_email == cfg.club_login_password == ""
 
 
 def test_patreon_campaign_id_without_cookie_raises(monkeypatch):
@@ -1168,6 +1169,8 @@ def club_env(monkeypatch):
     monkeypatch.setenv("CLUB_TRIGGER_URL", origin)
     monkeypatch.setenv("CLUB_TRIGGER_TOKEN", "synthetic_" * 4)
     monkeypatch.setenv("CLUB_AFTER_URL", url)
+    monkeypatch.setenv("CLUB_LOGIN_EMAIL", "club+member@example.test")
+    monkeypatch.setenv("CLUB_LOGIN_PASSWORD", "  synthetic password  ")
     return origin, url
 
 
@@ -1175,14 +1178,54 @@ def test_club_config_accepts_valid_pair(club_env):
     cfg = Config.from_env()
     assert (cfg.club_trigger_url, cfg.club_after_url) == club_env
     assert cfg.club_trigger_token and cfg.club_trigger_token not in repr(cfg)
+    assert cfg.club_login_email == "club+member@example.test"
+    assert cfg.club_login_password == "  synthetic password  "
+    assert cfg.club_login_email not in repr(cfg)
+    assert cfg.club_login_password not in repr(cfg)
 
 
-def test_trigger_only_does_not_replace_patreon(club_env, monkeypatch):
+def test_club_staging_settings_do_not_replace_patreon(club_env, monkeypatch):
     monkeypatch.delenv("CLUB_AFTER_URL")
     monkeypatch.setenv("PATREON_CAMPAIGN_ID", "123")
     monkeypatch.setenv("PATREON_SESSION_COOKIE", "synthetic")
     cfg = Config.from_env()
     assert cfg.patreon_campaign_id == "123" and not cfg.club_after_url
+
+
+@pytest.mark.parametrize("missing", ["CLUB_LOGIN_EMAIL", "CLUB_LOGIN_PASSWORD"])
+def test_club_config_requires_complete_login_pair(club_env, monkeypatch, missing):
+    monkeypatch.delenv(missing)
+
+    with pytest.raises(ConfigError, match="CLUB_LOGIN_EMAIL and CLUB_LOGIN_PASSWORD"):
+        Config.from_env()
+
+
+def test_club_cutover_requires_login(club_env, monkeypatch):
+    monkeypatch.delenv("CLUB_LOGIN_EMAIL")
+    monkeypatch.delenv("CLUB_LOGIN_PASSWORD")
+
+    with pytest.raises(ConfigError, match="CLUB_AFTER_URL requires Club login settings"):
+        Config.from_env()
+
+
+@pytest.mark.parametrize(
+    "invalid", ["invalid", "club..member@example.test", "Club <member@example.test>"]
+)
+def test_invalid_club_email_is_redacted(club_env, monkeypatch, invalid):
+    monkeypatch.setenv("CLUB_LOGIN_EMAIL", invalid)
+
+    with pytest.raises(ConfigError, match="CLUB_LOGIN_EMAIL must be a valid email address") as exc:
+        club_login_settings()
+    assert invalid not in str(exc.value)
+
+
+def test_club_login_settings_support_standalone_preflight(monkeypatch):
+    monkeypatch.delenv("TG_API_ID", raising=False)
+    monkeypatch.setenv("CLUB_LOGIN_EMAIL", "  club+member@example.test  ")
+    password = "  fixture password	 "
+    monkeypatch.setenv("CLUB_LOGIN_PASSWORD", password)
+
+    assert club_login_settings() == ("club+member@example.test", password)
 
 
 @pytest.mark.parametrize("missing", ["CLUB_TRIGGER_URL", "CLUB_TRIGGER_TOKEN"])
@@ -1312,6 +1355,8 @@ def test_codex_subprocess_env_is_an_allowlist_without_keys_identity_or_secrets(m
     monkeypatch.setenv("HOME", "/home/digest")
     monkeypatch.setenv("CODEX_HOME", "/home/digest/.codex")
 
+    monkeypatch.setenv("CLUB_LOGIN_EMAIL", "club+member@example.test")
+    monkeypatch.setenv("CLUB_LOGIN_PASSWORD", "fixture-password")
     assert codex_subprocess_env() == {
         "PATH": "/usr/bin",
         "HOME": "/home/digest",

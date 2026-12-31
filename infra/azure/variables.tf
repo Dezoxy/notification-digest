@@ -78,6 +78,28 @@ variable "club_trigger" {
   }
 }
 
+variable "club_login_enabled" {
+  description = "Inject the dedicated Club login Key Vault references into the Patreon job."
+  type        = bool
+  default     = false
+  nullable    = false
+  validation {
+    condition     = !var.club_login_enabled || var.club_trigger != null
+    error_message = "Club login requires the Club trigger."
+  }
+}
+
+variable "club_cutover_enabled" {
+  description = "Switch the Patreon job to Club and inject the checkpoint from the digest-club-after-url vault secret."
+  type        = bool
+  default     = false
+  nullable    = false
+  validation {
+    condition     = !var.club_cutover_enabled || var.club_login_enabled
+    error_message = "Club cutover requires Club login to be enabled."
+  }
+}
+
 variable "jobs_enabled" {
   description = "False prepares the foundation and empty vault. Enable only after every required secret has been copied and verified."
   type        = bool

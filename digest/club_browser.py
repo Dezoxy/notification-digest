@@ -1,8 +1,9 @@
-"""Read the Club feed in a disposable Playwright browser. Sign-in remains unconfigured."""
+"""Read the Club feed in a disposable Playwright browser. Use only the official sign-in form."""
 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from tempfile import TemporaryDirectory
@@ -14,6 +15,7 @@ from digest.collectors.club import FEED_URL, ORIGIN, ClubUnavailable, is_article
 if TYPE_CHECKING:
     from playwright.sync_api import Page
 
+LOGIN_URL = "https://login.circle.so/sign_in?request_host=klub.kriptovadasz.hu"
 _TIMEOUT_MS = 15_000
 _FEED_LINK = "#kva-out a[href]:visible"
 _ARTICLE_TITLE = "main h1:visible"
@@ -89,8 +91,53 @@ class _ClubReader:
         return article_title, article_body
 
 
+def _require_login_origin(page: Page) -> None:
+    parsed = urlsplit(page.url)
+    if parsed.scheme != "https" or parsed.netloc != "login.circle.so":
+        raise ClubUnavailable("Unexpected Club login destination.")
+
+
+def _sign_in(page: Page, email: str, password: str) -> None:
+    """One normal login attempt. Leave any interactive verification to a human."""
+    if not email or not password:
+        raise ClubUnavailable("Missing Club login settings.")
+    stage = "opening the sign-in form"
+    try:
+        response = page.goto(LOGIN_URL, wait_until="domcontentloaded")
+        if not response or not response.ok:
+            raise ClubUnavailable("Club sign-in page is unavailable.")
+        _require_login_origin(page)
+        stage = "opening the email step"
+        email_field = page.get_by_role("textbox", name="Email address", exact=True)
+        email_field.wait_for(state="visible")
+        _require_login_origin(page)
+        email_field.fill(email)
+        stage = "continuing past the email step"
+        button = page.get_by_role("button", name="Continue", exact=True)
+        _require_login_origin(page)
+        button.click()
+        stage = "opening the password step"
+        password_field = page.locator('input[type="password"]:visible')
+        password_field.wait_for(state="visible")
+        _require_login_origin(page)
+        password_field.fill(password)
+        stage = "continuing past the password step"
+        _require_login_origin(page)
+        button.click()
+        stage = "returning to the Club"
+        page.wait_for_url(re.compile("^" + re.escape(ORIGIN) + "/"), wait_until="domcontentloaded")
+    except ClubUnavailable:
+        raise
+    except Exception:
+        # Playwright call logs can contain fill arguments or redirect URLs.
+        raise ClubUnavailable(
+            f"Club sign-in stopped while {stage}. Check for a challenge or login error."
+        ) from None
+
+
 @contextmanager
-def open_club() -> Iterator[_ClubReader]:
-    """Create a fresh context. No profile or credentials are loaded."""
+def open_club(email: str, password: str) -> Iterator[_ClubReader]:
+    """Sign in once per browser run. Never export or reuse a browser profile."""
     with _page() as page:
+        _sign_in(page, email, password)
         yield _ClubReader(page)

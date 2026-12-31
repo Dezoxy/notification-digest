@@ -1694,7 +1694,12 @@ def _patreon_cycle(
     cursor_updates = {}
     if cfg.club_after_url:
         saved = get_cursors(conn, "patreon").get(club_collector.SCOPE)
-        result = club_collector.collect(saved or cfg.club_after_url, known_ids)
+        result = club_collector.collect(
+            saved or cfg.club_after_url,
+            known_ids,
+            email=cfg.club_login_email,
+            password=cfg.club_login_password,
+        )
         if not result.failed and report_club_collection is not None:
             report_club_collection(bool(result.items))
         # Rewriting the same cursor dirties SQLite and triggers a cloud checkpoint upload.

@@ -148,7 +148,8 @@ deploy time and must never be committed or logged.
 | `POLYMARKET_TOP_N` / `POLYMARKET_SWING_THRESHOLD` | How many markets, and the probability move that makes one notable. |
 | `HACKERNEWS_ENABLED` / `HACKERNEWS_TOP_N` | Hacker News front-page collector (`false`) and how many front-page stories per run (`15`, range 1–30). No auth. |
 | `CLUB_TRIGGER_URL` / `CLUB_TRIGGER_TOKEN` | [Club email trigger](#club-email-trigger). Optional HTTPS origin and secret for the marker check. |
-| `CLUB_AFTER_URL` | Reserved initial article checkpoint. Leave unset during staging. |
+| `CLUB_LOGIN_EMAIL` / `CLUB_LOGIN_PASSWORD` | Club-only login pair. Both are secrets. The member check uses them without changing the source. |
+| `CLUB_AFTER_URL` | Initial article checkpoint. Leave unset during staging. |
 | `PATREON_CAMPAIGN_ID` / `PATREON_SESSION_COOKIE` | Patreon collector, used only by the `patreon` run mode. Enabled iff **both** are set — setting exactly one is a startup error, not a half-disabled collector. The cookie is the owner's own `session_id` for a paid account. **(secret)** |
 | `POSITIONS_TG_CHANNELS` | Telegram usernames (no `@`) claimed by the positions tracker instead of the window digest. |
 | `POSITIONS_X_ACCOUNTS` | X screen names (`@` optional) claimed the same way. **Requires post notifications (the bell) enabled for each account in the X app** — the collector only fetches an account's posts when a notification names it. |
@@ -554,8 +555,8 @@ workflow generated — don't hand-edit them. New ones are produced on demand wit
 
 ## Club email trigger
 
-The KriptoVadász integration is staged. It needs no always-on computer.
-The existing hourly Azure job continues to collect Patreon posts. The
+The KriptoVadász integration needs no always-on computer. By default the
+hourly Azure job continues to collect Patreon posts. The
 optional [Cloudflare receiver](workers/club-inbound/README.md) records
 a counter for verified notifications. The email may contain just a preview.
 The Worker ignores the email body and never follows links.
@@ -577,16 +578,20 @@ or `none`. It never acknowledges a notification, starts a browser, restores
 the digest database or sends a message. The [Azure runbook](docs/azure-migration.md#club-preflight)
 covers a one-execution override. The standard image stays browser-free.
 
-### Later cutover
+With the login pair injected, `python -m digest.club_check --member` makes
+one normal sign-in attempt in a new browser and reads the latest article.
+It prints counts only. There is no persisted profile. A challenge or failed
+sign-in stops the check. Never switch sources on a failed check.
 
-Member sign-in is unresolved. The browser starts empty. Before enabling
-collection, confirm permission for automation and external processing under
+### Cutover
+
+Before enabling collection, confirm permission for automation and external processing under
 the [Club terms, sections 11, 13 and 14](https://kriptovadasz.hu/#aszf)
 and [Circle terms](https://circle.so/terms). A full run stores article text
 in SQLite and submits it for summarization. Delivery remains in the existing
 private Telegram topic and authenticated connector.
 
-Only a future switch with `CLUB_AFTER_URL` and both trigger settings enables
+Setting `CLUB_AFTER_URL` with the login pair and both trigger settings enables
 the Azure gate. The initial URL must identify the last overlapping article
 already delivered. Both Patreon credentials must be absent in that job.
 The first page is read newest first, stopping at the saved Club cursor or

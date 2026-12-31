@@ -45,6 +45,9 @@ def article_links(links: Sequence[str]) -> list[str]:
 def collect(
     after_url: str,
     known_ids_lookup: Callable[[Sequence[str]], set[str]],
+    *,
+    email: str,
+    password: str,
 ) -> CollectResult:
     """Read newer articles and propose a cursor for the caller to commit after delivery."""
     if not is_article_url(after_url):
@@ -54,7 +57,7 @@ def collect(
     from digest.club_browser import open_club
 
     try:
-        with open_club() as reader:
+        with open_club(email, password) as reader:
             urls = article_links(reader.links())
             if after_url not in urls:
                 logger.error("club collection failed: checkpoint missing from article feed")

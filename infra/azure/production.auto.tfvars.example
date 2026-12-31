@@ -21,6 +21,11 @@ migration_release_verified = false
 #   url               = "https://club-trigger.example.com"
 #   token_secret_name = "digest-club-trigger-token"
 # }
+# Set AZURE_CLUB_LOGIN_ENABLED=true in the azure-plan environment for preflight
+# only after digest-club-email and digest-club-password exist in Key Vault.
+# For the reviewed cutover, seed the canonical HTTPS Club article checkpoint
+# in Key Vault as digest-club-after-url and set AZURE_CLUB_CUTOVER_ENABLED=true.
+# Cutover removes the old Patreon source configuration from the Patreon job.
 
 app_env = {
   TG_CHAT_ALLOWLIST = "REPLACE_WITH_CHAT_IDS"

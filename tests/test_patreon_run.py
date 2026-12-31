@@ -116,6 +116,8 @@ def club_cfg(cfg):
         patreon_campaign_id="",
         patreon_session_cookie="",
         club_after_url="https://klub.kriptovadasz.hu/c/bitcoin/cutover",
+        club_login_email="club+member@example.test",
+        club_login_password="  fixture password  ",
     )
 
 
@@ -135,7 +137,8 @@ def test_cloud_club_reads_article_and_checkpoints_before_ack(club_cfg, wire, mon
     reader = Mock()
     reader.links.return_value = [newest, cfg.club_after_url]
     reader.article.return_value = ("Title", "Full text")
-    monkeypatch.setattr(club_browser, "open_club", lambda: nullcontext(reader))
+    open_club = Mock(return_value=nullcontext(reader))
+    monkeypatch.setattr(club_browser, "open_club", open_club)
     state = Mock(lease_deadline=time.monotonic() + 60)
     persisted = []
     state.checkpoint.side_effect = lambda conn: persisted.append(get_cursors(conn, "patreon"))
@@ -151,6 +154,7 @@ def test_cloud_club_reads_article_and_checkpoints_before_ack(club_cfg, wire, mon
     assert cloud_run.run_job(
         "patreon", cloud, cfg, "2026-07-05T05:50:00+00:00", state, club_generation=9
     )
+    open_club.assert_called_once_with(cfg.club_login_email, cfg.club_login_password)
     reader.article.assert_called_once_with(newest)
     ack.assert_called_once()
 
@@ -170,7 +174,8 @@ def test_club_retry_preserves_checkpoint_and_skips_summarized_posts(club_cfg, wi
             raise digest_main.SummarizeError("temporary failure")
         return SUMMARY
 
-    def collect(after_url, known_ids):
+    def collect(after_url, known_ids, *, email, password):
+        assert (email, password) == (club_cfg.club_login_email, club_cfg.club_login_password)
         checkpoints.append(after_url)
         known = known_ids([item.source_id for item in articles])
         return CollectResult(
@@ -213,7 +218,7 @@ def test_club_cursor_advances_only_on_success(club_cfg, wire, monkeypatch, outco
         cursor_updates={("patreon", digest_main.club_collector.SCOPE): newest},
     )
     wire(PatreonCollectResult(failed=True), deliver=lambda *a, **k: False)
-    monkeypatch.setattr(digest_main.club_collector, "collect", lambda *a: result)
+    monkeypatch.setattr(digest_main.club_collector, "collect", lambda *a, **k: result)
 
     assert digest_main.run_patreon(club_cfg) is (outcome == "quiet")
     conn = connect(club_cfg.state_db_path)

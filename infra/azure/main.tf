@@ -15,18 +15,29 @@ locals {
     name = lower(replace(name, "_", "-"))
     url  = "${azurerm_key_vault.digest.vault_uri}secrets/${secret_name}"
   } }
-  club_env = var.club_trigger == null ? {} : {
-    CLUB_TRIGGER_URL = var.club_trigger.url
-  }
-  club_secrets = var.club_trigger == null ? {} : {
-    CLUB_TRIGGER_TOKEN = {
-      name = "club-trigger-token"
-      url  = "${azurerm_key_vault.digest.vault_uri}secrets/${var.club_trigger.token_secret_name}"
+  club_env = var.club_trigger == null ? {} : { CLUB_TRIGGER_URL = var.club_trigger.url }
+  club_secret_names = merge(
+    var.club_trigger == null ? {} : { CLUB_TRIGGER_TOKEN = var.club_trigger.token_secret_name },
+    var.club_login_enabled ? {
+      # Values here are Key Vault secret names only.
+      for field in ["email", "password"] : "CLUB_LOGIN_${upper(field)}" => "digest-club-${field}"
+    } : {},
+    var.club_cutover_enabled ? { CLUB_AFTER_URL = "digest-club-after-url" } : {},
+  )
+  club_secrets = {
+    for name, secret_name in local.club_secret_names : name => {
+      name = lower(replace(name, "_", "-"))
+      url  = "${azurerm_key_vault.digest.vault_uri}secrets/${secret_name}"
     }
   }
+  patreon_source_env = toset(["PATREON_CAMPAIGN_ID", "PATREON_SESSION_COOKIE"])
   job_secrets = {
-    for job in keys(local.jobs) : job => merge(local.secrets, job == "patreon" ? local.club_secrets : {})
+    for job in keys(local.jobs) : job => merge(
+      { for name, secret in local.secrets : name => secret if !local.retire_patreon_source[job] || !contains(local.patreon_source_env, name) },
+      job == "patreon" ? local.club_secrets : {},
+    )
   }
+  retire_patreon_source = { for job in keys(local.jobs) : job => job == "patreon" && var.club_cutover_enabled }
   # Keep private overrides from selecting a different model for a single task.
   model_env = {
     CODEX_MODEL      = "gpt-6.3-astra"
@@ -231,7 +242,7 @@ resource "azurerm_container_app_job" "digest" {
       args    = [each.key]
       dynamic "env" {
         for_each = merge(
-          local.job_env,
+          { for name, value in local.job_env : name => value if !local.retire_patreon_source[each.key] || !contains(local.patreon_source_env, name) },
           each.key == "backup" ? local.backup_env : {},
           each.key == "patreon" ? local.club_env : {},
         )

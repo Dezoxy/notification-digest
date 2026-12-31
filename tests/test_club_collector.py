@@ -1,15 +1,20 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from functools import partial
 from unittest.mock import Mock, call
 
 import pytest
 
-from digest.collectors.club import FEED_URL, ORIGIN, SCOPE, ClubUnavailable, collect
+from digest.collectors.club import FEED_URL, ORIGIN, SCOPE, ClubUnavailable
+from digest.collectors.club import collect as collect_club
 
 NEWEST = f"{ORIGIN}/c/piaci-hirek/legujabb"
 NEWER = f"{ORIGIN}/c/piaci-hirek/uj"
 CHECKPOINT = f"{ORIGIN}/c/piaci-hirek/hatar"
 OLDER = f"{ORIGIN}/c/piaci-hirek/regebbi"
+EMAIL = "club+member@example.test"
+PASSWORD = "  fixture password  "
+collect = partial(collect_club, email=EMAIL, password=PASSWORD)
 
 
 @pytest.fixture
@@ -21,7 +26,8 @@ def reader(monkeypatch):
     reader.article.return_value = ("  Heti hír ", " A bejegyzés szövege. ")
 
     @contextmanager
-    def open_club():
+    def open_club(email, password):
+        assert (email, password) == (EMAIL, PASSWORD)
         yield reader
 
     monkeypatch.setattr(club_browser, "open_club", open_club)
@@ -130,6 +136,21 @@ def test_feed_auth_failure_is_not_reported_as_quiet(reader, caplog):
     assert result.failed
     assert not result.cursor_updates
     assert "private" not in caplog.text
+
+
+def test_login_failure_is_redacted_and_does_not_propose_cursor(monkeypatch, caplog):
+    from digest import club_browser
+
+    failed_login = Mock(side_effect=ClubUnavailable(f"{EMAIL} {PASSWORD}"))
+    monkeypatch.setattr(club_browser, "open_club", failed_login)
+
+    result = collect(CHECKPOINT, Mock())
+
+    failed_login.assert_called_once_with(EMAIL, PASSWORD)
+    assert result.failed
+    assert not result.cursor_updates
+    assert EMAIL not in caplog.text
+    assert PASSWORD.strip() not in caplog.text
 
 
 def test_large_article_is_truncated_to_prompt_budget(reader):

@@ -1365,3 +1365,29 @@ browser run, use `args: ["--smoke"]` and omit the env block. Neither check
 exercises member access. If staging needs to be rolled back, remove
 `AZURE_CLUB_TRIGGER_URL` or the explicit `club_trigger` object and review the reverse manual plan. Roll back to the standard
 image before pinning any release that lacks the paired tag.
+
+### Member access and cutover
+
+1. Confirm authorization for automated collection and external processing.
+   Provision `digest-club-email` and `digest-club-password` in the digest
+   vault. Never put credentials into workflow settings or template files.
+2. With the marker configured, set the `azure-plan` environment secret
+   `AZURE_CLUB_LOGIN_ENABLED` to `true`. Review the plan before applying.
+   Only `digest-patreon` should gain login references. It still uses Patreon.
+3. For an approved read-only check use the one-execution template above,
+   replace the arguments with `["--member"]` and replace the env list with
+   `CLUB_LOGIN_EMAIL` and `CLUB_LOGIN_PASSWORD` using `secretRef` names
+   `club-login-email` and `club-login-password`. Inspect the count-only
+   output. A challenge or an empty article blocks the cutover. This browser
+   has no saved session and expects a normal email and password flow.
+4. Match the last delivered post to the first page of Club articles and
+   store its canonical URL in vault secret `digest-club-after-url`.
+   Set `AZURE_CLUB_CUTOVER_ENABLED` to `true` only after a successful check.
+   Review a fresh plan. It should replace the two Patreon source settings
+   with the checkpoint reference only on the Patreon job. Keep the existing
+   schedule and state. After applying, rerun the member check including
+   `CLUB_AFTER_URL` via `club-after-url` and verify the scheduled execution.
+5. For rollback, set the cutover flag to `false` and review the plan to
+   restore the old settings. Check the old source is still available.
+   Disable login before removing the marker configuration. Neither rollback
+   nor changing the initial URL clears a committed Club cursor.

@@ -131,7 +131,7 @@ notification-digest/
 │   ├── daily.py                  # daily-brief prompt build + `codex exec`, synthesizes window digests
 │   ├── weekly.py                 # weekly-report prompt build + `codex exec`, synthesizes daily briefs
 │   ├── club_browser.py           # ephemeral Firefox and rendered article reader
-│   ├── club_check.py             # offline browser and read-only mail marker checks
+│   ├── club_check.py             # offline smoke and read-only marker and member checks
 │   ├── club_trigger.py           # marker client, bounded GET and generation ACK
 │   ├── patreon.py                # one paid post -> one digest -> one Telegram message
 │   ├── positions.py              # positions-tracker membership predicate, prompt build, NO-SIGNAL
@@ -473,7 +473,8 @@ Every var below is read in `config.py`'s `Config.from_env`, except `CODEX_HOME` 
 | `HACKERNEWS_ENABLED` | main.py, collectors/hackernews.py | master switch for the Hacker News collector (default `false`) |
 | `HACKERNEWS_TOP_N` | collectors/hackernews.py | front-page stories requested per run, 1–30 (default `15`) |
 | `CLUB_TRIGGER_URL` / `CLUB_TRIGGER_TOKEN` | club_trigger.py | Optional marker HTTPS origin and bearer secret, configured together. |
-| `CLUB_AFTER_URL` | main.py, collectors/club.py | Reserved for cutover. Requires both marker settings and excludes Patreon credentials. |
+| `CLUB_LOGIN_EMAIL` / `CLUB_LOGIN_PASSWORD` | club_browser.py | Optional member login pair from Key Vault, used only for the member check and Club collection. |
+| `CLUB_AFTER_URL` | main.py, collectors/club.py | Initial checkpoint. Requires marker and member settings and excludes Patreon credentials. |
 | `PATREON_CAMPAIGN_ID` | main.py, collectors/patreon.py | numeric campaign id behind a creator page; the lane is disabled when neither Patreon nor Club is configured |
 | `PATREON_SESSION_COOKIE` | collectors/patreon.py | the owner's own `session_id` cookie for a PAID account (secret). Required together with `PATREON_CAMPAIGN_ID` — setting exactly one is a `ConfigError`, since a half-finished deploy would abort every run, not just this collector |
 | `POLYMARKET_ENABLED` | main.py, collectors/polymarket.py | master switch for the Polymarket collector (default `false`) |
@@ -570,7 +571,7 @@ Front-page stories via the public Algolia HN Search API (`hn.algolia.com`, `tags
 
 The owner's paid-tier posts for one campaign, via Patreon's own frontend JSON API with the owner's `session_id` cookie — one request per run. RSS (audio-only, creator-enabled), notification email (truncated teaser), public API v2 (creator-oriented) and driving a logged-in browser (contends with other jobs, and measurably returned missing timestamps, empty bodies and out-of-order posts) were all tried against the real account and rejected. AUTHORIZATION IS AN EXPLICIT FIELD, NOT AN INFERENCE: an unauthenticated request still answers 200 with the posts listed but every `current_user_can_view` false and every body empty, so a dead session would otherwise look like a successful, quiet run — the collector checks the field and fails loudly instead. Posts carry an `embed_url` when Patreon states one structurally (a YouTube/Vimeo embed), read from the API, never regexed out of body text. Runs ONLY in patreon mode (`run_patreon`), never in the window sweep; first-run posts are seeded as seen without ever being sent, and dedup counts only items already attached to a digest, so a post committed by a run that died before summarizing is offered again rather than lost.
 
-The staged Club alternative keeps the private delivery route. The Worker records notification generations. The Azure job can poll before starting a browser, with daily reconciliation at 06:50 UTC. The cursors table records the latest delivered article under `(patreon, club)` and the last quiet generation under `(patreon, club-trigger-observed)`. Terraform exposes only preflight settings. Member sign-in and cutover are pending.
+The staged Club alternative keeps the private delivery route. The Worker records notification generations. The Azure job can poll before starting a browser, with daily reconciliation at 06:50 UTC. The cursors table records the latest delivered article under `(patreon, club)` and the last quiet generation under `(patreon, club-trigger-observed)`. Terraform keeps login and cutover independent. Login alone permits a read-only check. Only cutover retires the Patreon credentials on that job.
 
 ### 4.22 `digest/relay.py`
 

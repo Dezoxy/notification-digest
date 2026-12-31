@@ -56,6 +56,8 @@ jobs:
         env:
           TFVARS_JSON: ${{ secrets.AZURE_TERRAFORM_VARS_JSON }}
           CLUB_ORIGIN: ${{ secrets.AZURE_CLUB_TRIGGER_URL }}
+          CLUB_LOGIN_ENABLED: ${{ secrets.AZURE_CLUB_LOGIN_ENABLED }}
+          CLUB_CUTOVER_ENABLED: ${{ secrets.AZURE_CLUB_CUTOVER_ENABLED }}
           BACKEND_JSON: ${{ secrets.AZURE_TERRAFORM_BACKEND_JSON }}
         run: |
           python - <<'PY'
@@ -96,6 +98,17 @@ jobs:
               if 'club_trigger' in values:
                   raise SystemExit('Configure the Club marker in only one place.')
               values['club_trigger'] = {'url': origin, 'token_secret_name': 'digest-club-trigger-token'}
+          # Only pass flags to Terraform. The credentials and private article
+          # checkpoint are resolved by the job directly from Key Vault.
+          for flag in ('CLUB_LOGIN_ENABLED', 'CLUB_CUTOVER_ENABLED'):
+              key = flag.lower()
+              if key in values:
+                  raise SystemExit(f'Configure {flag} through the AZURE_{flag} environment secret.')
+              value = os.environ.get(flag, '')
+              if value not in ('', 'true', 'false'):
+                  raise SystemExit(f'AZURE_{flag} must be true or false.')
+              if value:
+                  values[key] = value == 'true'
           # production.auto.tfvars.json loads after image.auto.tfvars.json and would
           # silently override the tracked pin, so the secret must not carry an image.
           try:

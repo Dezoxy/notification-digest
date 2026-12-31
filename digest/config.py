@@ -47,6 +47,21 @@ def club_trigger_settings() -> tuple[str, str]:
     return origin, token
 
 
+def club_login_settings() -> tuple[str, str]:
+    """Load the optional Club login pair for collection or preflight."""
+    email = _optional_str("CLUB_LOGIN_EMAIL", default="")
+    password = os.environ.get("CLUB_LOGIN_PASSWORD", "")
+    if bool(email) != bool(password):
+        raise ConfigError("CLUB_LOGIN_EMAIL and CLUB_LOGIN_PASSWORD must be configured together")
+    label = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+    atom = r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+"
+    if email and (
+        len(email) > 254 or not re.fullmatch(rf"{atom}(?:\.{atom})*@(?:{label}\.)+{label}", email)
+    ):
+        raise ConfigError("CLUB_LOGIN_EMAIL must be a valid email address")
+    return email, password
+
+
 @dataclass(frozen=True)
 class CloudConfig:
     """Hosting settings, separate from the unchanged editorial configuration."""
@@ -360,6 +375,8 @@ class Config:
     club_trigger_url: str = ""
     club_trigger_token: str = field(default="", repr=False)
     club_after_url: str = ""
+    club_login_email: str = field(default="", repr=False)
+    club_login_password: str = field(default="", repr=False)
     polymarket_top_n: int = 30
     polymarket_swing_threshold: float = 0.15
     # Delivery channels (see digest/deliver.py's deliver_channels and
@@ -688,8 +705,11 @@ class Config:
         patreon_session_cookie = _optional_secret("PATREON_SESSION_COOKIE") or ""
         trigger_url, trigger_token = club_trigger_settings()
         club_after_url = club_start_url()
+        club_login_email, club_login_password = club_login_settings()
         if club_after_url and not trigger_url:
             raise ConfigError("CLUB_AFTER_URL requires Club trigger settings")
+        if club_after_url and not club_login_email:
+            raise ConfigError("CLUB_AFTER_URL requires Club login settings")
         if club_after_url and (patreon_campaign_id or patreon_session_cookie):
             raise ConfigError("Club configuration cannot be combined with Patreon credentials")
         if patreon_campaign_id and not patreon_session_cookie:
@@ -794,6 +814,8 @@ class Config:
             club_trigger_url=trigger_url,
             club_trigger_token=trigger_token,
             club_after_url=club_after_url,
+            club_login_email=club_login_email,
+            club_login_password=club_login_password,
             app_version=_optional_str_or_none("DIGEST_APP_VERSION"),
         )
 
