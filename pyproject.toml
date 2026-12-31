@@ -29,6 +29,11 @@ dependencies = [
     "azure-identity>=1.26.0",
 ]
 
+[project.optional-dependencies]
+club = [
+    "playwright>=1.66.1",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.0",

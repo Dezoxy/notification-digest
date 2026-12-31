@@ -54,6 +54,30 @@ variable "image" {
   }
 }
 
+variable "club_trigger" {
+  description = "Optional HTTPS marker origin and dedicated digest vault secret name for the Patreon job. Enabling or disabling requires a manual apply."
+  type = object({
+    url               = string
+    token_secret_name = string
+  })
+  default = null
+  validation {
+    condition = var.club_trigger == null ? true : (
+      length(var.club_trigger.url) <= 261 &&
+      can(regex("^https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", var.club_trigger.url))
+    )
+    error_message = "The Club trigger URL must be a lowercase HTTPS origin without a trailing slash."
+  }
+  validation {
+    condition     = var.club_trigger == null ? true : can(regex("^[a-zA-Z0-9-]{1,127}$", var.club_trigger.token_secret_name))
+    error_message = "Use an Azure Key Vault secret name containing only letters, digits and hyphens for the Club token."
+  }
+  validation {
+    condition     = var.club_trigger == null || !strcontains(var.image, "@")
+    error_message = "Club requires a release version tag so the Patreon job can use its paired Club image."
+  }
+}
+
 variable "jobs_enabled" {
   description = "False prepares the foundation and empty vault. Enable only after every required secret has been copied and verified."
   type        = bool
@@ -125,6 +149,10 @@ variable "secret_names" {
     condition     = !contains(keys(var.secret_names), "X_COOKIES") && !contains(keys(var.secret_names), "X_COOKIES_PATH")
     error_message = "X cookies are seeded into Blob runtime state, not injected as job environment variables."
   }
+  validation {
+    condition     = alltrue([for name in keys(var.secret_names) : !startswith(name, "CLUB_")])
+    error_message = "Configure the Patreon-only Club integration through club_trigger, separate from shared secret_names."
+  }
 }
 
 variable "app_env" {
@@ -144,6 +172,10 @@ variable "app_env" {
       !startswith(name, "ANTHROPIC_") && !startswith(name, "CLAUDE_") && !startswith(name, "FALLBACK_") && name != "CODEX_HOME"
     ])
     error_message = "ANTHROPIC_*, CLAUDE_* and FALLBACK_* settings were replaced by CODEX_MODEL, CODEX_TIMEOUT_SECONDS and CODEX_EFFORT and would be ignored silently. CODEX_HOME is set by this stack."
+  }
+  validation {
+    condition     = alltrue([for name in keys(var.app_env) : !startswith(upper(name), "CLUB_")])
+    error_message = "Configure the Patreon-only Club integration through club_trigger, separate from shared app_env."
   }
 }
 

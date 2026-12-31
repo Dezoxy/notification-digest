@@ -145,14 +145,17 @@ class TestSendTelegramPost:
         )
         return sent
 
-    def test_post_button_is_always_present(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("url", "label"),
+        [
+            (POST.url, "Megnyitás a Patreonon →"),
+            ("https://klub.kriptovadasz.hu/c/hirek/pelda", "Megnyitás a klubban →"),
+        ],
+    )
+    def test_post_button_has_the_source_label_and_url(self, monkeypatch, url, label):
         sent = self._capture(monkeypatch)
-        publish.send_telegram_post(
-            GOOD_OUTPUT, POST.fetched_at, POST.url, None, "token", "-100123", 317
-        )
-        rows = sent["reply_markup"]["inline_keyboard"]
-        assert len(rows) == 1
-        assert rows[0][0]["url"] == POST.url
+        publish.send_telegram_post(GOOD_OUTPUT, POST.fetched_at, url, None, "token", "-100123", 317)
+        assert sent["reply_markup"]["inline_keyboard"] == [[{"text": label, "url": url}]]
 
     def test_video_button_is_added_when_the_post_embeds_one(self, monkeypatch):
         sent = self._capture(monkeypatch)

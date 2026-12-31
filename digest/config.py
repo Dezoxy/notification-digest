@@ -21,6 +21,32 @@ class ConfigError(Exception):
     """
 
 
+def club_start_url() -> str:
+    """Load an optional initial checkpoint."""
+    from digest.collectors.club import is_article_url
+
+    value = _optional_str("CLUB_AFTER_URL", default="")
+    if value and not is_article_url(value):
+        raise ConfigError("CLUB_AFTER_URL must be a canonical Club article URL")
+    return value
+
+
+def club_trigger_settings() -> tuple[str, str]:
+    """Read only the marker settings, also used by the read-only preflight."""
+    origin = _optional_str("CLUB_TRIGGER_URL", default="")
+    token = _optional_secret("CLUB_TRIGGER_TOKEN") or ""
+    if bool(origin) != bool(token):
+        raise ConfigError("CLUB_TRIGGER_URL and CLUB_TRIGGER_TOKEN must be configured together")
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if origin and (
+        len(origin) > 261 or not re.fullmatch(rf"https://(?:{label}\.)+[a-z]{{2,63}}", origin)
+    ):
+        raise ConfigError("CLUB_TRIGGER_URL must be an HTTPS origin without a trailing slash")
+    if token and not re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", token):
+        raise ConfigError("CLUB_TRIGGER_TOKEN must be 32-128 URL-safe characters")
+    return origin, token
+
+
 @dataclass(frozen=True)
 class CloudConfig:
     """Hosting settings, separate from the unchanged editorial configuration."""
@@ -331,6 +357,9 @@ class Config:
     # sufficient on its own: no Cloudflare (__cf_bm/_cfuvid) or device
     # cookie is needed, so nothing else from the browser jar is stored.
     patreon_session_cookie: str = field(default="", repr=False)
+    club_trigger_url: str = ""
+    club_trigger_token: str = field(default="", repr=False)
+    club_after_url: str = ""
     polymarket_top_n: int = 30
     polymarket_swing_threshold: float = 0.15
     # Delivery channels (see digest/deliver.py's deliver_channels and
@@ -657,6 +686,12 @@ class Config:
         telegram_relay_thread_id = _optional_nonnegative_int_or_none("TELEGRAM_RELAY_THREAD_ID")
         patreon_campaign_id = os.environ.get("PATREON_CAMPAIGN_ID", "").strip()
         patreon_session_cookie = _optional_secret("PATREON_SESSION_COOKIE") or ""
+        trigger_url, trigger_token = club_trigger_settings()
+        club_after_url = club_start_url()
+        if club_after_url and not trigger_url:
+            raise ConfigError("CLUB_AFTER_URL requires Club trigger settings")
+        if club_after_url and (patreon_campaign_id or patreon_session_cookie):
+            raise ConfigError("Club configuration cannot be combined with Patreon credentials")
         if patreon_campaign_id and not patreon_session_cookie:
             raise ConfigError("PATREON_SESSION_COOKIE is required when PATREON_CAMPAIGN_ID is set")
         if patreon_session_cookie and not patreon_campaign_id:
@@ -756,6 +791,9 @@ class Config:
             telegram_relay_thread_id=telegram_relay_thread_id,
             patreon_campaign_id=patreon_campaign_id,
             patreon_session_cookie=patreon_session_cookie,
+            club_trigger_url=trigger_url,
+            club_trigger_token=trigger_token,
+            club_after_url=club_after_url,
             app_version=_optional_str_or_none("DIGEST_APP_VERSION"),
         )
 

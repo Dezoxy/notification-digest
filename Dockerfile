@@ -6,7 +6,7 @@
 
 FROM node:26-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS node-runtime
 
-FROM python:3.14-slim-bookworm
+FROM python:3.14-slim-bookworm AS dependencies
 
 # --- uv ---
 # Pinned uv release tag (not :latest) for reproducible builds. Renovate
@@ -46,13 +46,6 @@ ENV UV_PYTHON_DOWNLOADS=never \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-# Runtime needs only the application package and the prompt template.
-# tests/ (dev-only suite) and scripts/ (one-time interactive Telegram login,
-# PR tooling) are intentionally left out of the image — they're never
-# invoked by the running container.
-COPY digest/ ./digest/
-COPY prompts/ ./prompts/
-
 # Non-root runtime user.
 RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin digest \
     && mkdir -p /data /home/digest/.codex \
@@ -67,6 +60,29 @@ ENV PATH="/app/.venv/bin:${PATH}"
 # CODEX_HOME set by Terraform), and local dev mounts a volume there
 # (compose.yml). CODEX_HOME is deliberately NOT set here: an env_file can only
 # override an image ENV, never unset one.
+
+# Only the paid-post job needs a browser. Use the Firefox revision paired
+# with the locked Playwright package and keep the normal image browser-free.
+FROM dependencies AS club
+USER root
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/club-browsers
+RUN uv sync --frozen --no-dev --no-install-project --extra club \
+    && python -m playwright install --with-deps firefox \
+    && rm -rf /var/lib/apt/lists/*
+USER digest
+COPY digest/ ./digest/
+COPY prompts/ ./prompts/
+ARG APP_VERSION=
+ENV DIGEST_APP_VERSION=${APP_VERSION}
+ENTRYPOINT ["python", "-m", "digest"]
+
+FROM dependencies AS runtime
+# Runtime needs only the application package and the prompt template.
+# tests/ (dev-only suite) and scripts/ (one-time interactive Telegram login,
+# PR tooling) are intentionally left out of the image — they're never
+# invoked by the running container.
+COPY digest/ ./digest/
+COPY prompts/ ./prompts/
 
 # Release version, baked in by .github/workflows/release.yml via
 # --build-arg APP_VERSION (the tag without its "v"); local builds leave it

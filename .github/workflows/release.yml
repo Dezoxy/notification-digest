@@ -55,6 +55,21 @@ jobs:
           flavor: |
             latest=false
 
+      # Renovate watches the base tag. Publish its Club companion first so a
+      # base image pin cannot advance before the companion is available.
+      - name: Build and push Club image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: club
+          push: true
+          tags: ghcr.io/dezoxy/notification-digest:${{ steps.meta.outputs.version }}-club
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+
       - name: Build and push
         uses: docker/build-push-action@v7
         with:

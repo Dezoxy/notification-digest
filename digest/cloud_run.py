@@ -16,14 +16,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from digest import cloud_context
+from digest import cloud_context, club_trigger
 from digest.cloud_state import CloudState, LeaseBusyError
 from digest.codex_auth import CodexLogin, CodexLoginError
 from digest.config import CloudConfig, Config
 from digest.state import (
     cloud_slot_completed,
+    commit_new_items,
     complete_cloud_slot,
     connect,
+    get_cursors,
     init_db,
     last_cloud_completion,
 )
@@ -45,6 +47,8 @@ CURSOR_JOBS = WINDOW_JOBS | {"positions", "patreon", "relay"}
 # Jobs that call the model and therefore need the Codex login.
 MODEL_JOBS = frozenset(JOBS) - {"relay", "backup"}
 _GRACE = timedelta(minutes=10)
+_CLUB_RECONCILIATION_HOUR = 6
+_CLUB_TRIGGER_SCOPE = "club-trigger-observed"
 # The backup is due at 04:15 UTC. `daytime` runs at 06:00 and 12:00 UTC, so a
 # missed backup is reported by the 12:00 run at the latest.
 _BACKUP_CHECK_JOB = "daytime"
@@ -189,7 +193,9 @@ def _fence_process_group() -> None:
         os._exit(70)
 
 
-def _dispatch(job: str, cfg: Config) -> bool:
+def _dispatch(
+    job: str, cfg: Config, *, report_club_collection: Callable[[bool], None] | None = None
+) -> bool:
     from digest import main as application
 
     cloud_context.guard()
@@ -200,6 +206,8 @@ def _dispatch(job: str, cfg: Config) -> bool:
     if job == "positions":
         return application.run_positions(cfg)
     if job == "patreon":
+        if report_club_collection is not None:
+            return application.run_patreon(cfg, report_club_collection=report_club_collection)
         return application.run_patreon(cfg)
     if job == "relay":
         return application.run_relay(cfg)
@@ -261,7 +269,15 @@ def _report_stale_backup(conn: sqlite3.Connection, now: datetime) -> None:
         )
 
 
-def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudState) -> bool:
+def run_job(
+    job: str,
+    cloud: CloudConfig,
+    cfg: Config,
+    slot: str,
+    state: CloudState,
+    *,
+    club_generation: int | None = None,
+) -> bool:
     """Restore one lineage, run the existing mode and durably mark its slot."""
     if job not in JOBS:
         raise ValueError("unsupported cloud job")
@@ -306,6 +322,7 @@ def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudSt
             if cloud_slot_completed(conn, job, slot):
                 logger.info("cloud_job event=already_completed job=%s slot=%s", job, slot)
                 return True
+            club_collected: bool | None = None
             if job == "backup":
                 state.checkpoint(conn, daily_backup=True)
                 from digest.cloud_backup import copy_daily_backup
@@ -315,12 +332,25 @@ def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudSt
                 copy_daily_backup(state, cloud)
                 state.prune()
                 ok = True
+            elif job == "patreon" and club_generation is not None:
+
+                def report_club_collection(new_articles: bool) -> None:
+                    nonlocal club_collected
+                    club_collected = new_articles
+
+                ok = _dispatch(job, cfg, report_club_collection=report_club_collection)
             else:
                 ok = _dispatch(job, cfg)
             cloud_context.checkpoint(conn)
+            failure_stage = "none" if ok else (failures[-1] if failures else "application")
+            if ok and club_generation is not None and club_collected is not None:
+                try:
+                    _finish_club_trigger(conn, cfg, slot, club_generation, club_collected)
+                except club_trigger.ClubTriggerError:
+                    ok = False
+                    failure_stage = "club_trigger"
             if ok:
                 complete_cloud_slot(conn, job, slot)
-            failure_stage = "none" if ok else (failures[-1] if failures else "application")
             logger.info(
                 "cloud_job event=%s job=%s slot=%s duration_seconds=%.2f failure_stage=%s",
                 "success" if ok else "failure",
@@ -339,6 +369,26 @@ def run_job(job: str, cloud: CloudConfig, cfg: Config, slot: str, state: CloudSt
         state.release()
 
 
+def _finish_club_trigger(
+    conn: sqlite3.Connection, cfg: Config, slot: str, generation: int, new_articles: bool
+) -> None:
+    # A quiet first read may precede publication. A later daily reconciliation
+    # can retire a marker we already checked successfully without articles.
+    if not new_articles:
+        observed = get_cursors(conn, "patreon").get(_CLUB_TRIGGER_SCOPE)
+        if observed != str(generation):
+            commit_new_items(conn, [], {("patreon", _CLUB_TRIGGER_SCOPE): str(generation)})
+            return
+        if not _is_club_reconciliation(slot):
+            return
+    cloud_context.guard()
+    club_trigger.acknowledge_generation(cfg.club_trigger_url, cfg.club_trigger_token, generation)
+
+
+def _is_club_reconciliation(slot: str) -> bool:
+    return datetime.fromisoformat(slot).hour == _CLUB_RECONCILIATION_HOUR
+
+
 def main() -> None:
     """Strict cloud entrypoint; wrong timezone candidates exit without work."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -351,8 +401,22 @@ def main() -> None:
         if slot is None:
             logger.info("cloud_job event=not_due job=%s", args.job)
             return
-        cloud = CloudConfig.from_env()
         cfg = Config.from_env()
+        club_generation = None
+        if args.job == "patreon" and cfg.club_after_url and cfg.club_trigger_url:
+            reconcile = _is_club_reconciliation(slot)
+            try:
+                club_generation = club_trigger.pending_generation(
+                    cfg.club_trigger_url, cfg.club_trigger_token
+                )
+            except club_trigger.ClubTriggerError:
+                logger.error("cloud_job event=failure job=patreon failure_stage=club_trigger")
+                if not reconcile:
+                    raise SystemExit(1) from None
+            if club_generation is None and not reconcile:
+                logger.info("cloud_job event=skipped job=patreon slot=%s reason=club_quiet", slot)
+                return
+        cloud = CloudConfig.from_env()
         if os.getpgrp() != os.getpid():
             os.setsid()
         signal.signal(signal.SIGTERM, lambda *_: _fence_process_group())
@@ -364,7 +428,11 @@ def main() -> None:
             managed_identity_client_id=cloud.identity_client_id,
             state_format=cloud.state_format,
         )
-        if not run_job(args.job, cloud, cfg, slot, state):
+        if club_generation is None:
+            ok = run_job(args.job, cloud, cfg, slot, state)
+        else:
+            ok = run_job(args.job, cloud, cfg, slot, state, club_generation=club_generation)
+        if not ok:
             raise SystemExit(1)
     except (Exception, cloud_context.CloudSafetyError) as exc:
         logger.error(

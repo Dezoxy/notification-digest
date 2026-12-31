@@ -15,6 +15,18 @@ locals {
     name = lower(replace(name, "_", "-"))
     url  = "${azurerm_key_vault.digest.vault_uri}secrets/${secret_name}"
   } }
+  club_env = var.club_trigger == null ? {} : {
+    CLUB_TRIGGER_URL = var.club_trigger.url
+  }
+  club_secrets = var.club_trigger == null ? {} : {
+    CLUB_TRIGGER_TOKEN = {
+      name = "club-trigger-token"
+      url  = "${azurerm_key_vault.digest.vault_uri}secrets/${var.club_trigger.token_secret_name}"
+    }
+  }
+  job_secrets = {
+    for job in keys(local.jobs) : job => merge(local.secrets, job == "patreon" ? local.club_secrets : {})
+  }
   # Keep private overrides from selecting a different model for a single task.
   model_env = {
     CODEX_MODEL      = "gpt-6.3-astra"
@@ -197,7 +209,7 @@ resource "azurerm_container_app_job" "digest" {
     }
   }
   dynamic "secret" {
-    for_each = local.secrets
+    for_each = local.job_secrets[each.key]
     content {
       name                = secret.value.name
       identity            = azurerm_user_assigned_identity.runner.id
@@ -212,13 +224,17 @@ resource "azurerm_container_app_job" "digest" {
   template {
     container {
       name    = "digest"
-      image   = var.image
+      image   = each.key == "patreon" && var.club_trigger != null ? "${var.image}-club" : var.image
       cpu     = 0.5
       memory  = "1Gi"
       command = ["python", "-m", "digest.cloud_run"]
       args    = [each.key]
       dynamic "env" {
-        for_each = merge(local.job_env, each.key == "backup" ? local.backup_env : {})
+        for_each = merge(
+          local.job_env,
+          each.key == "backup" ? local.backup_env : {},
+          each.key == "patreon" ? local.club_env : {},
+        )
         content {
           name = env.key
           # Not secrets, but personal (chat ids, addresses), and this repository's
@@ -229,7 +245,7 @@ resource "azurerm_container_app_job" "digest" {
         }
       }
       dynamic "env" {
-        for_each = { for name, secret in local.secrets : name => secret if name != "GHCR_PULL_TOKEN" }
+        for_each = { for name, secret in local.job_secrets[each.key] : name => secret if name != "GHCR_PULL_TOKEN" }
         content {
           name        = env.key
           secret_name = env.value.name

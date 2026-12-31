@@ -55,6 +55,7 @@ jobs:
       - name: Validate and write reviewed backend and nonsecret configuration
         env:
           TFVARS_JSON: ${{ secrets.AZURE_TERRAFORM_VARS_JSON }}
+          CLUB_ORIGIN: ${{ secrets.AZURE_CLUB_TRIGGER_URL }}
           BACKEND_JSON: ${{ secrets.AZURE_TERRAFORM_BACKEND_JSON }}
         run: |
           python - <<'PY'
@@ -89,6 +90,12 @@ jobs:
           mask(backend)
           if not isinstance(values, dict) or not isinstance(backend, dict):
               raise SystemExit('Terraform application and backend configuration must be JSON objects.')
+          # An independent optional origin avoids rewriting the entire private
+          # configuration for staging. The bearer itself never enters Actions.
+          if origin := os.environ.get('CLUB_ORIGIN'):
+              if 'club_trigger' in values:
+                  raise SystemExit('Configure the Club marker in only one place.')
+              values['club_trigger'] = {'url': origin, 'token_secret_name': 'digest-club-trigger-token'}
           # production.auto.tfvars.json loads after image.auto.tfvars.json and would
           # silently override the tracked pin, so the secret must not carry an image.
           try:
@@ -296,17 +303,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          image=$(python3 -c 'import json; print(json.load(open("infra/azure/image.auto.tfvars.json"))["image"])')
+          # Check every destination accepted by the guard, including the
+          # paired Club image on rollbacks to previous release tags.
+          images=$(jq -er '[.resource_changes[] |
+            select(.type == "azurerm_container_app_job" and .change.actions == ["update"]) |
+            .change.after.template[0].container[].image] | unique[]' "$RUNNER_TEMP/plan.json")
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for _attempt in $(seq 1 40); do
-            if docker manifest inspect "$image" > /dev/null 2>&1; then
-              echo "Found $image"
+            ready=true
+            while IFS= read -r image; do
+              if ! docker manifest inspect "$image" > /dev/null 2>&1; then
+                echo "Waiting for $image"
+                ready=false
+              fi
+            done <<< "$images"
+            if [[ "$ready" == true ]]; then
+              echo "All planned images are available"
               exit 0
             fi
-            echo "Waiting for $image"
             sleep 30
           done
-          echo "::error::$image did not appear in GHCR within 20 minutes; use the manual path once release.yml has published it."
+          echo "::error::Planned images did not all appear in GHCR within 20 minutes. Review the manual path."
           exit 1
       - uses: azure/login@v3
         if: steps.guard.outputs.decision == 'apply'

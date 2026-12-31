@@ -15,6 +15,13 @@ schedules_enabled = false
 migration_release_verified = false
 # The image is NOT set here: it is pinned in the tracked image.auto.tfvars.json.
 
+# Optional Patreon-only integration. Enable through a manual apply after the
+# paired Club image is published and the token is seeded in the digest vault.
+# club_trigger = {
+#   url               = "https://club-trigger.example.com"
+#   token_secret_name = "digest-club-trigger-token"
+# }
+
 app_env = {
   TG_CHAT_ALLOWLIST = "REPLACE_WITH_CHAT_IDS"
   SMTP_HOST = "smtp.mail.me.com"
