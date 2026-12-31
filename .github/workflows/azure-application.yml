@@ -42,6 +42,11 @@ jobs:
         run: docker rm --force digest-azurite || true
       - name: Build migration container without runtime credentials
         run: docker build --tag notification-digest-ci .
+      - name: Build and smoke-test Club without runtime credentials
+        run: |
+          docker build --target club --tag notification-digest-club-ci .
+          docker run --rm --network none --entrypoint python notification-digest-club-ci \
+            -m digest.club_check --smoke
       - name: Verify Node and Codex CLI without runtime credentials
         run: |
           expected_cli=$(sed -n 's/^RUN npm install -g @openai\/codex@\([^[:space:]]*\)$/\1/p' Dockerfile)

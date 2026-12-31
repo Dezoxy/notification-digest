@@ -1113,6 +1113,8 @@ def test_patreon_is_disabled_when_neither_var_is_set(monkeypatch):
 
     assert cfg.patreon_campaign_id == ""
     assert cfg.patreon_session_cookie == ""
+    assert cfg.club_trigger_url == cfg.club_trigger_token == ""
+    assert cfg.club_after_url == ""
 
 
 def test_patreon_campaign_id_without_cookie_raises(monkeypatch):
@@ -1154,6 +1156,87 @@ def test_patreon_cookie_is_kept_out_of_repr(monkeypatch):
     monkeypatch.setenv("PATREON_SESSION_COOKIE", "super-secret-cookie")
 
     assert "super-secret-cookie" not in repr(Config.from_env())
+
+
+@pytest.fixture
+def club_env(monkeypatch):
+    _set_base_env(monkeypatch)
+    monkeypatch.delenv("PATREON_CAMPAIGN_ID", raising=False)
+    monkeypatch.delenv("PATREON_SESSION_COOKIE", raising=False)
+    origin = "https://marker.example.test"
+    url = "https://klub.kriptovadasz.hu/c/bitcoin/test-article"
+    monkeypatch.setenv("CLUB_TRIGGER_URL", origin)
+    monkeypatch.setenv("CLUB_TRIGGER_TOKEN", "synthetic_" * 4)
+    monkeypatch.setenv("CLUB_AFTER_URL", url)
+    return origin, url
+
+
+def test_club_config_accepts_valid_pair(club_env):
+    cfg = Config.from_env()
+    assert (cfg.club_trigger_url, cfg.club_after_url) == club_env
+    assert cfg.club_trigger_token and cfg.club_trigger_token not in repr(cfg)
+
+
+def test_trigger_only_does_not_replace_patreon(club_env, monkeypatch):
+    monkeypatch.delenv("CLUB_AFTER_URL")
+    monkeypatch.setenv("PATREON_CAMPAIGN_ID", "123")
+    monkeypatch.setenv("PATREON_SESSION_COOKIE", "synthetic")
+    cfg = Config.from_env()
+    assert cfg.patreon_campaign_id == "123" and not cfg.club_after_url
+
+
+@pytest.mark.parametrize("missing", ["CLUB_TRIGGER_URL", "CLUB_TRIGGER_TOKEN"])
+def test_club_config_requires_pair(club_env, monkeypatch, missing):
+    monkeypatch.delenv(missing)
+    with pytest.raises(ConfigError, match="CLUB_TRIGGER_URL and CLUB_TRIGGER_TOKEN"):
+        Config.from_env()
+
+
+def test_club_config_requires_trigger(club_env, monkeypatch):
+    monkeypatch.delenv("CLUB_TRIGGER_URL")
+    monkeypatch.delenv("CLUB_TRIGGER_TOKEN")
+    with pytest.raises(ConfigError, match="CLUB_AFTER_URL requires"):
+        Config.from_env()
+
+
+@pytest.mark.parametrize("credential", ["PATREON_CAMPAIGN_ID", "PATREON_SESSION_COOKIE"])
+def test_club_config_rejects_mixed_credentials(club_env, monkeypatch, credential):
+    monkeypatch.setenv(credential, "synthetic")
+
+    with pytest.raises(ConfigError, match="cannot be combined with Patreon"):
+        Config.from_env()
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "http://example.test",
+        "https://user@example.test",
+        "https://example.test/",
+        "https://example.test#frag",
+        "https://example.test?q=1",
+        "https://example.test:123",
+    ],
+)
+def test_club_config_rejects_invalid_origin(club_env, monkeypatch, invalid):
+    monkeypatch.setenv("CLUB_TRIGGER_URL", invalid)
+    with pytest.raises(ConfigError, match="CLUB_TRIGGER_URL"):
+        Config.from_env()
+
+
+def test_club_config_rejects_bad_token(club_env, monkeypatch):
+    monkeypatch.setenv("CLUB_TRIGGER_TOKEN", "too-short")
+    with pytest.raises(ConfigError, match="CLUB_TRIGGER_TOKEN") as exc:
+        Config.from_env()
+    assert "too-short" not in str(exc.value)
+
+
+@pytest.mark.parametrize("suffix", ["?view=1", "/"])
+def test_club_config_rejects_noncanonical_article_url(club_env, monkeypatch, suffix):
+    monkeypatch.setenv("CLUB_AFTER_URL", club_env[1] + suffix)
+
+    with pytest.raises(ConfigError, match="CLUB_AFTER_URL must be a canonical Club article URL"):
+        Config.from_env()
 
 
 def test_telegram_patreon_thread_id_defaults_to_none(monkeypatch):

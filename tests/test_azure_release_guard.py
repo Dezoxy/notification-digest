@@ -108,6 +108,47 @@ def test_image_only_bump_of_all_jobs_applies():
     assert OLD in reason and NEW in reason and "9 jobs" in reason
 
 
+def test_existing_patreon_club_image_moves_to_paired_tag():
+    p = plan(
+        *[
+            job_change(name, OLD + "-club", NEW + "-club")
+            if name == "patreon"
+            else job_change(name)
+            for name in CRONS
+        ]
+    )
+    decision, reason = check(p)
+    assert decision == "apply"
+    assert "9 jobs" in reason and NEW + "-club" in reason and OLD + "-club" in reason
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "after"),
+    [
+        ("patreon", OLD, NEW + "-club"),
+        ("patreon", OLD + "-club", NEW),
+        ("patreon", OLD + "-club", "ghcr.io/dezoxy/notification-digest:0.29.1-club"),
+        ("patreon", "ghcr.io/dezoxy/notification-digest:latest-club", NEW + "-club"),
+        ("daytime", OLD + "-club", NEW + "-club"),
+    ],
+)
+def test_club_pin_cannot_be_introduced_removed_or_changed_to_wrong_tag(name, before, after):
+    p = plan(*[job_change(job, before, after) if job == name else job_change(job) for job in CRONS])
+    refuses(p, "Only an existing Patreon Club image")
+
+
+def test_club_pin_does_not_apply_to_a_different_job_with_the_patreon_address():
+    job = job_change("patreon", OLD + "-club", NEW + "-club")
+    for version in ("before", "after"):
+        job["change"][version]["name"] = "digest-patreon-preview"
+    refuses(plan(job), "Only an existing Patreon Club image")
+
+
+def test_club_tag_is_not_a_valid_base_pin():
+    p = plan(job_change("patreon", OLD + "-club", NEW + "-club"))
+    refuses(p, "Only an existing Patreon Club image", pin=NEW + "-club")
+
+
 def test_sensitivity_marks_do_not_affect_the_decision():
     # main.tf marks every plain env value sensitive so public plan logs print
     # "(sensitive value)". `terraform show -json` still carries the real values

@@ -595,14 +595,16 @@ to the pin with a warning. Do this before the first pin PR merges.
 - the only difference between each job's `before` and `after` is the container
   image, with nothing unknown until apply (a short allowlist covers the
   provider-computed `event_stream_endpoint` and `outbound_ip_addresses`);
-- the new image is identical across jobs, equals the tracked pin and is an exact
-  release tag or digest (the `image` variable's own pattern).
+- each job uses the tracked release tag or digest. Only an already enabled
+  `digest-patreon` may advance from a paired `-club` tag to the same new version
+  with that suffix. The paired image is published first. Enabling or removing
+  the suffix requires the manual path.
 
 `schedules_enabled`, `jobs_enabled`, environment values, crons and secrets
 never change through this path, so schedule activation stays explicit.
 
 **Then it waits and applies.** `release-apply` waits up to 20 minutes for the
-pinned image to exist in GHCR (the pin can merge before `release.yml` finishes),
+planned images to exist in GHCR (the pin can merge before `release.yml` finishes),
 signs in to Azure, and waits up to 45 minutes until no job has a Running or
 Processing execution and no job's cron fires within the next five minutes (UTC).
 An execution whose status cannot be read counts as busy. Only then does it run
@@ -1314,3 +1316,52 @@ Reference contracts: [Container Apps Jobs](https://learn.microsoft.com/en-us/azu
 [Azure budgets](https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/tutorial-acm-create-budgets),
 [Azure Terraform backend](https://developer.hashicorp.com/terraform/language/backend/azurerm),
 [Blob versioning](https://learn.microsoft.com/en-us/azure/storage/blobs/versioning-overview).
+
+## Club preflight
+
+Prepare the [separate receiver](../workers/club-inbound/README.md) first.
+Use a release with a matching `-club` image. Set the private `azure-plan`
+environment secret `AZURE_CLUB_TRIGGER_URL` to the deployed HTTPS origin.
+This selects the existing vault secret named `digest-club-trigger-token`
+without replacing the private Terraform variables. For a different vault
+secret name use the `club_trigger` object from
+[the example](../infra/azure/production.auto.tfvars.example) instead.
+The workflow rejects configuring both. The token stays outside Actions and
+Terraform. Only the Patreon job receives the marker environment variables.
+All jobs share a runner identity with access to the vault.
+
+Use the reviewed manual plan/apply workflow. Check that the job keeps
+its existing schedule, CPU, memory and Patreon configuration. The paired
+image and two marker settings should be the only changes to the job.
+Terraform rejects shared `CLUB_*` variables. Do not configure `CLUB_AFTER_URL`
+during staging. Normal runs continue to process Patreon without polling.
+
+For a separately approved [one-time execution override](https://learn.microsoft.com/en-us/azure/container-apps/jobs#override-job-configuration),
+use a private YAML file with the exact deployed Club image and marker origin.
+Only include these two environment entries. The template below runs a GET
+without entering the delivery path.
+
+```yaml
+containers:
+  - name: digest
+    image: ghcr.io/dezoxy/notification-digest:REPLACE_VERSION-club
+    resources: {cpu: 0.5, memory: 1Gi}
+    command: ["python", "-m", "digest.club_check"]
+    args: ["--pending"]
+    env:
+      - name: CLUB_TRIGGER_URL
+        value: https://club-trigger.example.com
+      - name: CLUB_TRIGGER_TOKEN
+        secretRef: club-trigger-token
+```
+
+```sh
+az containerapp job start --subscription "$AZURE_SUBSCRIPTION_ID" \
+  --resource-group "$RESOURCE_GROUP" --name digest-patreon --yaml "$PRIVATE_TEMPLATE"
+```
+
+Verify the execution log reports the marker status. For a separate synthetic
+browser run, use `args: ["--smoke"]` and omit the env block. Neither check
+exercises member access. If staging needs to be rolled back, remove
+`AZURE_CLUB_TRIGGER_URL` or the explicit `club_trigger` object and review the reverse manual plan. Roll back to the standard
+image before pinning any release that lacks the paired tag.

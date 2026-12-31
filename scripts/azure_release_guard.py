@@ -4,8 +4,9 @@
 Stdlib only: azure-deploy.yml runs it on the runner's system Python without uv.
 
 plan-check PLAN_JSON PIN_FILE accepts exactly one kind of change: every digest
-job moves in place to the single image named by the tracked pin and nothing else
-differs. A plan with no changes is a no-op. Anything else is refused, and the
+job moves in place to the image named by the tracked pin (or its paired Club
+tag for an already-enabled Patreon job) and nothing else differs. A plan with
+no changes is a no-op. Anything else is refused, and the
 operator uses the manual plan/apply path. Output never includes environment
 values, only job counts and image references.
 
@@ -35,6 +36,8 @@ JOB_TYPE = "azurerm_container_app_job"
 IMAGE_RE = re.compile(
     r"ghcr\.io/dezoxy/notification-digest(:[0-9]+\.[0-9]+\.[0-9]+|@sha256:[0-9a-f]{64})"
 )
+CLUB_SUFFIX = "-club"
+CLUB_JOB_ADDRESS = 'azurerm_container_app_job.digest["patreon"]'
 MASK = "<image>"
 # Top-level computed, read-only attributes of azurerm_container_app_job (from
 # `terraform providers schema -json`, azurerm 5.4.0). They carry no configuration,
@@ -144,6 +147,7 @@ def check_plan(plan: Any, pin: str) -> tuple[str, str]:
         )
     old_images: set[str] = set()
     new_images: set[str] = set()
+    club_bump = False
     for job in pending:
         change = job["change"]
         before, after = change.get("before"), change.get("after")
@@ -158,7 +162,24 @@ def check_plan(plan: Any, pin: str) -> tuple[str, str]:
         if before_images == after_images:
             raise GuardError(f"{job.get('address')} is updated without an image change.")
         old_images.update(before_images)
-        new_images.update(after_images)
+        if any(image.endswith(CLUB_SUFFIX) for image in before_images + after_images):
+            old_base = before_images[0].removesuffix(CLUB_SUFFIX)
+            if (
+                job.get("address") != CLUB_JOB_ADDRESS
+                or before.get("name") != "digest-patreon"
+                or len(before_images) != 1
+                or before_images[0] == old_base
+                or not IMAGE_RE.fullmatch(old_base)
+                or "@" in old_base
+                or not IMAGE_RE.fullmatch(pin)
+                or "@" in pin
+                or after_images != [pin + CLUB_SUFFIX]
+            ):
+                raise GuardError("Only an existing Patreon Club image may use the paired Club tag.")
+            club_bump = True
+            new_images.add(pin)
+        else:
+            new_images.update(after_images)
     if len(new_images) != 1:
         raise GuardError("The jobs would not receive the same image.")
     new_image = next(iter(new_images))
@@ -166,7 +187,8 @@ def check_plan(plan: Any, pin: str) -> tuple[str, str]:
         raise GuardError("The new image is not an exact release tag or digest.")
     if new_image != pin:
         raise GuardError("The plan's image differs from the tracked pin.")
-    return "apply", f"{len(pending)} jobs, image {', '.join(sorted(old_images))} -> {new_image}"
+    destinations = f"{new_image}, {new_image}{CLUB_SUFFIX}" if club_bump else new_image
+    return "apply", f"{len(pending)} jobs, image {', '.join(sorted(old_images))} -> {destinations}"
 
 
 def parse_field(text: str, low: int, high: int) -> set[int] | None:

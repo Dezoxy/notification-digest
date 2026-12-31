@@ -1,0 +1,12 @@
+name = "club-inbound"
+main = "worker.mjs"
+compatibility_date = "2026-03-01"
+
+[vars]
+CLUB_TRIGGER_RECIPIENT = ""
+CLUB_FORWARDER_DOMAIN = ""
+
+[[d1_databases]]
+binding = "CLUB_TRIGGER_DB"
+database_name = "club-inbound"
+database_id = "REPLACE_WITH_DATABASE_ID"

@@ -11,6 +11,7 @@ import json
 import logging
 import sqlite3
 import sys
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 
@@ -20,6 +21,7 @@ from telethon import utils as telethon_utils
 from telethon.sessions import StringSession
 
 from digest import cloud_context, relay
+from digest.collectors import club as club_collector
 from digest.collectors import hackernews as hackernews_collector
 from digest.collectors import patreon as patreon_collector
 from digest.collectors import polymarket as polymarket_collector
@@ -1637,18 +1639,15 @@ def run_weekly(cfg: Config) -> bool:
 _PATREON_HIDDEN_CHANNELS = frozenset({"email", "site"})
 
 
-def run_patreon(cfg: Config) -> bool:
-    """Collect new Patreon posts, summarize each, and deliver one message per post.
+def run_patreon(
+    cfg: Config, *, report_club_collection: Callable[[bool], None] | None = None
+) -> bool:
+    """Collect paid posts, summarize each, and deliver one message per post.
 
-    Invoked by `python -m digest patreon` -- its own hourly systemd timer on
-    the homelab side (see AGENTS.md's Deploy note), independent of the
-    every-6-hours window cycle. Synchronous: the collector is one plain
-    HTTP request, with no async collector to await.
+    The hourly patreon job runs independently of the six-hour window cycle.
+    It selects one source, either Patreon or the dedicated Club browser.
 
-    Disabled-by-config is SUCCESS, not failure: an unset PATREON_CAMPAIGN_ID
-    means the collector is not in use (Config's empty-means-disabled shape),
-    and a timer firing against a deliberately unconfigured collector must
-    not alert.
+    A timer firing with neither collector configured succeeds quietly.
 
     Shape, and why it differs from every other run_* here:
 
@@ -1656,7 +1655,7 @@ def run_patreon(cfg: Config) -> bool:
        counts only items ALREADY ATTACHED TO A DIGEST -- so a post committed
        by a run that then died before summarizing is offered again rather
        than lost.
-    2. Commit `seeded` first-run posts and stamp them into ONE digest row
+    2. On Patreon, commit `seeded` first-run posts and stamp them into ONE digest row
        marked delivered on every channel. They are recorded as seen without
        ever being sent -- see `_absorb_seeded`.
     3. For each new post: summarize, create its OWN digest row, deliver.
@@ -1667,27 +1666,45 @@ def run_patreon(cfg: Config) -> bool:
     other posts still go out. The run reports failure so the OnFailure alert
     fires, but the reader still gets what worked.
     """
-    if not cfg.patreon_campaign_id:
+    if not (cfg.patreon_campaign_id or cfg.club_after_url):
         logger.info("patreon collector not configured, nothing to do")
         return True
 
     conn = connect(cfg.state_db_path)
     try:
         init_db(conn)
-        ok = _patreon_cycle(conn, cfg)
+        ok = _patreon_cycle(conn, cfg, report_club_collection=report_club_collection)
         # Every run, quiet or not: this is also the retry of an earlier failed PUT.
         return publish_connector_pending(conn, cfg, "patreon") and ok
     finally:
         conn.close()
 
 
-def _patreon_cycle(conn: sqlite3.Connection, cfg: Config) -> bool:
+def _patreon_cycle(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    *,
+    report_club_collection: Callable[[bool], None] | None = None,
+) -> bool:
     """Collect, summarize and deliver this run's Patreon posts (see `run_patreon`)."""
-    result = patreon_collector.collect(
-        cfg.patreon_campaign_id,
-        cfg.patreon_session_cookie,
-        lambda ids: known_source_ids(conn, "patreon", ids),
-    )
+
+    def known_ids(ids: Sequence[str]) -> set[str]:
+        return known_source_ids(conn, "patreon", ids)
+
+    cursor_updates = {}
+    if cfg.club_after_url:
+        saved = get_cursors(conn, "patreon").get(club_collector.SCOPE)
+        result = club_collector.collect(saved or cfg.club_after_url, known_ids)
+        if not result.failed and report_club_collection is not None:
+            report_club_collection(bool(result.items))
+        # Rewriting the same cursor dirties SQLite and triggers a cloud checkpoint upload.
+        if result.cursor_updates.get(("patreon", club_collector.SCOPE)) != saved:
+            cursor_updates = result.cursor_updates
+    else:
+        result = patreon_collector.collect(
+            cfg.patreon_campaign_id, cfg.patreon_session_cookie, known_ids
+        )
+
     if result.failed:
         return False
 
@@ -1695,19 +1712,21 @@ def _patreon_cycle(conn: sqlite3.Connection, cfg: Config) -> bool:
     if seeded:
         _absorb_seeded(conn, seeded)
 
-    if not result.items:
-        logger.info("patreon: no new posts")
-        return True
-
-    commit_new_items(conn, list(result.items), {})
-
-    telegram_state = TelegramRunState()
     ok = True
-    # Oldest first, so a burst of posts arrives in the topic in the
-    # order they were written rather than newest-first.
-    for item in reversed(result.items):
-        if not _deliver_one_post(conn, cfg, item, telegram_state):
-            ok = False
+    if result.items:
+        commit_new_items(conn, list(result.items), {})
+        telegram_state = TelegramRunState()
+        # Oldest first, so a burst arrives in the order the posts were written.
+        for item in reversed(result.items):
+            if not _deliver_one_post(conn, cfg, item, telegram_state):
+                ok = False
+    else:
+        logger.info("patreon: no new posts")
+
+    # This tracks collection. Durable digests with pending Telegram sends
+    # are retried by deliver_pending in the window job, even after this moves.
+    if ok and cursor_updates:
+        commit_new_items(conn, [], cursor_updates)
     return ok
 
 
@@ -1764,7 +1783,11 @@ def _deliver_one_post(conn, cfg: Config, item, telegram_state) -> bool:
             **fallback_options(conn, cfg, "patreon", item.source_id),
         )
     except SummarizeError as exc:
-        logger.error("patreon: summarizing post %s failed: %s", item.source_id, exc)
+        if item.source_id.startswith("club:"):
+            # A Club source ID includes the article slug, which may contain the headline.
+            logger.error("club: article summarization failed")
+        else:
+            logger.error("patreon: summarizing post %s failed: %s", item.source_id, exc)
         return False
 
     digest_id = create_digest(conn, body_md, [item], kind="patreon")

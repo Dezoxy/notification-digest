@@ -100,6 +100,7 @@ notification-digest/
 │       ├── release.yml           # build + push digest image to GHCR on git tag (or called by auto-release)
 │       ├── auto-release.yml      # gate + next CalVer tag + release for merges touching shipped files
 │       ├── gitleaks.yml          # secret scan (gitleaks, pinned + sha256-verified) on every PR and push to main
+│       ├── club-inbound.yml      # synthetic email and SQLite tests
 │       ├── news-site.yml         # npm ci + npm test for workers/news-site on every PR and push to main
 │       ├── architecture-pdf.yml  # operator-run: architecture PDF -> a GitHub release
 │       ├── azure-validate.yml    # credential-free Terraform validation
@@ -129,6 +130,9 @@ notification-digest/
 │   ├── summarize.py              # window-digest prompt build + `codex exec` invocation (`run_codex`, `run_model`) + validation
 │   ├── daily.py                  # daily-brief prompt build + `codex exec`, synthesizes window digests
 │   ├── weekly.py                 # weekly-report prompt build + `codex exec`, synthesizes daily briefs
+│   ├── club_browser.py           # ephemeral Firefox and rendered article reader
+│   ├── club_check.py             # offline browser and read-only mail marker checks
+│   ├── club_trigger.py           # marker client, bounded GET and generation ACK
 │   ├── patreon.py                # one paid post -> one digest -> one Telegram message
 │   ├── positions.py              # positions-tracker membership predicate, prompt build, NO-SIGNAL
 │   ├── relay.py                  # verbatim forward of public-channel posts into a hub topic; cursor only, no model
@@ -148,6 +152,7 @@ notification-digest/
 │       ├── rss.py                # RSS/Atom "news" feed collector, no cursor axis
 │       ├── polymarket.py         # Polymarket swing-detection collector, own polymarket_probs state
 │       ├── hackernews.py         # Hacker News front page via Algolia, official Firebase API as fallback, no auth
+│       ├── club.py               # optional Club source for the same private lane
 │       └── patreon.py            # paid-tier posts of one campaign, cookie session; patreon mode only
 ├── prompts/
 │   ├── digest.md                 # window-digest prompt template (BRIEFING output contract, §5)
@@ -193,6 +198,11 @@ notification-digest/
 │   ├── test_emailer.py            # HTML render, SMTP send, archive-to-disk (mocked)
 │   ├── test_hackernews_collector.py # front-page fetch + parse, failure isolation (mocked urllib)
 │   ├── test_main.py               # main.py orchestration, every run mode (mocked collectors/channels)
+│   ├── test_club_browser.py       # browser isolation and errors
+│   ├── test_club_check.py         # standalone browser and marker commands
+│   ├── test_club_smoke.py         # Linux-only browser smoke guard
+│   ├── test_club_trigger.py       # marker response and redirect checks
+│   ├── test_club_collector.py     # article filtering and checkpoint validation
 │   ├── test_patreon_collector.py  # authorized vs unauthenticated response shapes (mocked fetch)
 │   ├── test_patreon_isolation.py  # Patreon rows must never leak into window/daily/weekly queries
 │   ├── test_patreon_kind.py       # per-post prompt build + Telegram rendering (mocked CLI/HTTP)
@@ -225,6 +235,7 @@ notification-digest/
 │       ├── decisions/             # ADRs, adr-tools format, NNNN-short-title.md
 │       └── README.md              # view register + document index
 ├── workers/
+│   ├── club-inbound/              # verified email to D1 marker, separate deployment
 │   └── news-site/                 # the Cloudflare Worker serving the digest archive
 │       ├── worker.js              # entry: file-header doc, route patterns, dispatch
 │       ├── src/                   # config/auth/http/dates/strings/hrefs/css/client/
@@ -461,7 +472,9 @@ Every var below is read in `config.py`'s `Config.from_env`, except `CODEX_HOME` 
 | `CONTEXT_MODEL` / `CONTEXT_TIMEOUT_SECONDS` | context.py | model (default `gpt-6.3-astra`) and timeout (default `120`) for one primer |
 | `HACKERNEWS_ENABLED` | main.py, collectors/hackernews.py | master switch for the Hacker News collector (default `false`) |
 | `HACKERNEWS_TOP_N` | collectors/hackernews.py | front-page stories requested per run, 1–30 (default `15`) |
-| `PATREON_CAMPAIGN_ID` | main.py, collectors/patreon.py | numeric campaign id behind a creator page; empty = the Patreon lane is disabled and `python -m digest patreon` is a no-op success |
+| `CLUB_TRIGGER_URL` / `CLUB_TRIGGER_TOKEN` | club_trigger.py | Optional marker HTTPS origin and bearer secret, configured together. |
+| `CLUB_AFTER_URL` | main.py, collectors/club.py | Reserved for cutover. Requires both marker settings and excludes Patreon credentials. |
+| `PATREON_CAMPAIGN_ID` | main.py, collectors/patreon.py | numeric campaign id behind a creator page; the lane is disabled when neither Patreon nor Club is configured |
 | `PATREON_SESSION_COOKIE` | collectors/patreon.py | the owner's own `session_id` cookie for a PAID account (secret). Required together with `PATREON_CAMPAIGN_ID` — setting exactly one is a `ConfigError`, since a half-finished deploy would abort every run, not just this collector |
 | `POLYMARKET_ENABLED` | main.py, collectors/polymarket.py | master switch for the Polymarket collector (default `false`) |
 | `POLYMARKET_API_BASE` | collectors/polymarket.py | Polymarket API base URL (default `https://gamma-api.polymarket.com`; owner's Cloudflare Worker proxy in production) |
@@ -556,6 +569,8 @@ Front-page stories via the public Algolia HN Search API (`hn.algolia.com`, `tags
 ### 4.21 `collectors/patreon.py`
 
 The owner's paid-tier posts for one campaign, via Patreon's own frontend JSON API with the owner's `session_id` cookie — one request per run. RSS (audio-only, creator-enabled), notification email (truncated teaser), public API v2 (creator-oriented) and driving a logged-in browser (contends with other jobs, and measurably returned missing timestamps, empty bodies and out-of-order posts) were all tried against the real account and rejected. AUTHORIZATION IS AN EXPLICIT FIELD, NOT AN INFERENCE: an unauthenticated request still answers 200 with the posts listed but every `current_user_can_view` false and every body empty, so a dead session would otherwise look like a successful, quiet run — the collector checks the field and fails loudly instead. Posts carry an `embed_url` when Patreon states one structurally (a YouTube/Vimeo embed), read from the API, never regexed out of body text. Runs ONLY in patreon mode (`run_patreon`), never in the window sweep; first-run posts are seeded as seen without ever being sent, and dedup counts only items already attached to a digest, so a post committed by a run that died before summarizing is offered again rather than lost.
+
+The staged Club alternative keeps the private delivery route. The Worker records notification generations. The Azure job can poll before starting a browser, with daily reconciliation at 06:50 UTC. The cursors table records the latest delivered article under `(patreon, club)` and the last quiet generation under `(patreon, club-trigger-observed)`. Terraform exposes only preflight settings. Member sign-in and cutover are pending.
 
 ### 4.22 `digest/relay.py`
 

@@ -970,3 +970,152 @@ def test_all_fallback_tasks_share_one_monthly_budget(conn, monkeypatch):
         attempt("weekly", "translation")
     assert api.call_count == 7
     verification.assert_called_once()
+
+
+def _club_trigger_config() -> Config:
+    return replace(
+        _config(),
+        club_after_url="https://klub.kriptovadasz.hu/c/bitcoin/cutover",
+        club_trigger_url="https://marker.example",
+        club_trigger_token="fixture-token",
+    )
+
+
+@pytest.mark.parametrize(
+    "job,slot,pending,expects_run,expects_probe,expects_error",
+    [
+        ("patreon", None, 3, False, False, False),
+        ("patreon", "2026-07-05T05:50:00+00:00", None, False, True, False),
+        ("patreon", "2026-07-05T05:50:00+00:00", 3, True, True, False),
+        ("patreon", "2026-07-05T06:50:00+00:00", None, True, True, False),
+        ("patreon", "2026-07-05T06:50:00+00:00", "error", True, True, False),
+        ("patreon", "2026-07-05T05:50:00+00:00", "error", False, True, True),
+        ("relay", "2026-07-05T05:40:00+00:00", "error", True, False, False),
+        ("patreon", "2026-07-05T05:50:00+00:00", "preflight", True, False, False),
+    ],
+)
+def test_club_marker_gate_precedes_cloud_state(
+    monkeypatch, caplog, job, slot, pending, expects_run, expects_probe, expects_error
+):
+    from digest import cloud_run, club_trigger
+
+    cfg = _club_trigger_config()
+    if pending == "preflight":
+        cfg = replace(cfg, club_after_url="")
+    cloud = CloudConfig("https://digeststore.blob.core.windows.net", "digest")
+    state = Mock()
+    run = Mock(return_value=True)
+    state_factory = Mock(return_value=state)
+    probe = Mock(return_value=pending)
+    if pending == "error":
+        probe.side_effect = club_trigger.ClubTriggerError(cfg.club_trigger_token)
+    monkeypatch.setattr("sys.argv", ["cloud_run", job])
+    monkeypatch.setattr(cloud_run, "scheduled_slot", Mock(return_value=slot))
+    monkeypatch.setattr(Config, "from_env", Mock(return_value=cfg))
+    monkeypatch.setattr(CloudConfig, "from_env", Mock(return_value=cloud))
+    monkeypatch.setattr(cloud_run.CloudState, "from_account_url", state_factory)
+    monkeypatch.setattr(cloud_run, "run_job", run)
+    monkeypatch.setattr(club_trigger, "pending_generation", probe)
+    monkeypatch.setattr(cloud_run.os, "getpgrp", cloud_run.os.getpid)
+    monkeypatch.setattr(cloud_run.signal, "signal", Mock())
+
+    if expects_error:
+        with pytest.raises(SystemExit) as exc:
+            cloud_run.main()
+        assert exc.value.code == 1
+    else:
+        cloud_run.main()
+
+    assert probe.call_count == int(expects_probe)
+    assert state_factory.call_count == run.call_count == int(expects_run)
+    assert cfg.club_trigger_token not in caplog.text
+    if expects_run:
+        kwargs = {"club_generation": 3} if pending == 3 else {}
+        run.assert_called_once_with(job, cloud, cfg, slot, state, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "outcome,expected_ack,expected_ok",
+    [
+        ("new", True, True),
+        ("quiet", False, True),
+        ("failed", False, False),
+        ("disabled", False, True),
+        ("completed", False, True),
+        ("busy", False, True),
+        ("checkpoint_failed", False, None),
+        ("ack_failed", True, False),
+    ],
+)
+def test_club_ack_only_after_successful_durable_collection(
+    tmp_path, monkeypatch, outcome, expected_ack, expected_ok
+):
+    from digest import cloud_run, club_trigger
+    from digest.cloud_state import LeaseBusyError
+
+    cfg = _club_trigger_config()
+    cloud = CloudConfig(
+        "https://digeststore.blob.core.windows.net", "digest", data_dir=str(tmp_path)
+    )
+    state = Mock(lease_deadline=time.monotonic() + 60)
+    slot = "2026-07-05T06:50:00+00:00"
+    ack = Mock()
+    if outcome == "ack_failed":
+        ack.side_effect = club_trigger.ClubTriggerError("unavailable")
+    monkeypatch.setattr(club_trigger, "acknowledge_generation", ack)
+    if outcome == "busy":
+        state.acquire.side_effect = LeaseBusyError("busy")
+    if outcome == "completed":
+        database = connect(str(tmp_path / "state.db"))
+        init_db(database)
+        complete_cloud_slot(database, "patreon", slot)
+        database.close()
+
+    def dispatch(job, cfg, *, report_club_collection):
+        if outcome != "disabled":
+            report_club_collection(outcome != "quiet")
+        if outcome == "checkpoint_failed":
+            state.checkpoint.side_effect = RuntimeError("checkpoint failed")
+        return outcome != "failed"
+
+    monkeypatch.setattr(cloud_run, "_dispatch", dispatch)
+
+    if expected_ok is None:
+        with pytest.raises(CloudSafetyError, match="checkpoint failed"):
+            run_job("patreon", cloud, cfg, slot, state, club_generation=7)
+    else:
+        assert run_job("patreon", cloud, cfg, slot, state, club_generation=7) is expected_ok
+    if expected_ack:
+        ack.assert_called_once_with(cfg.club_trigger_url, cfg.club_trigger_token, 7)
+    else:
+        ack.assert_not_called()
+
+
+def test_daily_reconciliation_retires_only_a_previously_seen_quiet_generation(
+    tmp_path, monkeypatch
+):
+    from digest import cloud_run, club_trigger
+
+    cfg = _club_trigger_config()
+    cloud = CloudConfig(
+        "https://digeststore.blob.core.windows.net", "digest", data_dir=str(tmp_path)
+    )
+    state = Mock(lease_deadline=time.monotonic() + 60)
+    ack = Mock()
+    monkeypatch.setattr(club_trigger, "acknowledge_generation", ack)
+
+    def dispatch(job, cfg, *, report_club_collection):
+        report_club_collection(False)
+        return True
+
+    monkeypatch.setattr(cloud_run, "_dispatch", dispatch)
+
+    assert run_job("patreon", cloud, cfg, "2026-07-05T04:50:00+00:00", state, club_generation=7)
+    assert run_job("patreon", cloud, cfg, "2026-07-05T05:50:00+00:00", state, club_generation=7)
+    ack.assert_not_called()
+
+    # A new email exactly at reconciliation receives the same first-quiet delay.
+    assert run_job("patreon", cloud, cfg, "2026-07-05T06:50:00+00:00", state, club_generation=8)
+    ack.assert_not_called()
+    assert run_job("patreon", cloud, cfg, "2026-07-06T06:50:00+00:00", state, club_generation=8)
+    ack.assert_called_once_with(cfg.club_trigger_url, cfg.club_trigger_token, 8)

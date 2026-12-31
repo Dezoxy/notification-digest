@@ -31,7 +31,7 @@ Hacker News         ─┘                    digests, deltas, + trans- ├─> 
                                           arc keys/context)  late   │   disabled on the deployment)
                                                                     └─> markdown archive
 
-Patreon (own collector) ─┐
+Patreon or Club ─────────┐
 Telegram/X/keyword       ├─> own run ─> Codex ─> its own Telegram topic
   position matches ──────┘             (never the site — see below)
 ```
@@ -147,6 +147,8 @@ deploy time and must never be committed or logged.
 | `POLYMARKET_API_BASE` / `POLYMARKET_PROXY_KEY` | Endpoint and its key. **(secret)** |
 | `POLYMARKET_TOP_N` / `POLYMARKET_SWING_THRESHOLD` | How many markets, and the probability move that makes one notable. |
 | `HACKERNEWS_ENABLED` / `HACKERNEWS_TOP_N` | Hacker News front-page collector (`false`) and how many front-page stories per run (`15`, range 1–30). No auth. |
+| `CLUB_TRIGGER_URL` / `CLUB_TRIGGER_TOKEN` | [Club email trigger](#club-email-trigger). Optional HTTPS origin and secret for the marker check. |
+| `CLUB_AFTER_URL` | Reserved initial article checkpoint. Leave unset during staging. |
 | `PATREON_CAMPAIGN_ID` / `PATREON_SESSION_COOKIE` | Patreon collector, used only by the `patreon` run mode. Enabled iff **both** are set — setting exactly one is a startup error, not a half-disabled collector. The cookie is the owner's own `session_id` for a paid account. **(secret)** |
 | `POSITIONS_TG_CHANNELS` | Telegram usernames (no `@`) claimed by the positions tracker instead of the window digest. |
 | `POSITIONS_X_ACCOUNTS` | X screen names (`@` optional) claimed the same way. **Requires post notifications (the bell) enabled for each account in the X app** — the collector only fetches an account's posts when a notification names it. |
@@ -336,7 +338,8 @@ Jobs in West Europe. Before that it ran on the homelab `01-myapps-vm` (systemd
 timers, deployed by the separate `~/Developer/toom-platform-homelab`
 repository); that VM no longer runs the digest. A git tag (pushed by hand, or
 created by `auto-release.yml` after a merge touching shipped files) builds and
-publishes the image to GHCR through `.github/workflows/release.yml`.
+publishes the paired Club image first and then the standard image to GHCR
+through `.github/workflows/release.yml`.
 
 The Azure stack lives here in `infra/azure/`: nine Container Apps Jobs, leased
 Blob-backed SQLite bundles and explicit reviewed OIDC plan/apply. Terraform state
@@ -548,3 +551,55 @@ See PLAN.md for the phased plan and per-phase progress.
 `docs/pr-summaries/` holds historical per-PR summaries that a since-removed CI
 workflow generated — don't hand-edit them. New ones are produced on demand with
 `/pr-summary <n>`.
+
+## Club email trigger
+
+The KriptoVadász integration is staged. It needs no always-on computer.
+The existing hourly Azure job continues to collect Patreon posts. The
+optional [Cloudflare receiver](workers/club-inbound/README.md) records
+a counter for verified notifications. The email may contain just a preview.
+The Worker ignores the email body and never follows links.
+
+### Checks before switching sources
+
+Build the optional image and verify Firefox against synthetic pages with
+networking disabled. No browser profile, personal login or live content is used.
+
+```sh
+docker build --target club -t digest-club:check .
+docker run --rm --network none --cpus 0.5 --memory 1g --entrypoint python \
+  digest-club:check -m digest.club_check --smoke
+```
+
+With the marker origin and token injected securely, run
+`python -m digest.club_check --pending`. This prints the pending generation
+or `none`. It never acknowledges a notification, starts a browser, restores
+the digest database or sends a message. The [Azure runbook](docs/azure-migration.md#club-preflight)
+covers a one-execution override. The standard image stays browser-free.
+
+### Later cutover
+
+Member sign-in is unresolved. The browser starts empty. Before enabling
+collection, confirm permission for automation and external processing under
+the [Club terms, sections 11, 13 and 14](https://kriptovadasz.hu/#aszf)
+and [Circle terms](https://circle.so/terms). A full run stores article text
+in SQLite and submits it for summarization. Delivery remains in the existing
+private Telegram topic and authenticated connector.
+
+Only a future switch with `CLUB_AFTER_URL` and both trigger settings enables
+the Azure gate. The initial URL must identify the last overlapping article
+already delivered. Both Patreon credentials must be absent in that job.
+The first page is read newest first, stopping at the saved Club cursor or
+initial URL. A missing checkpoint, login redirect or empty article fails the
+run. Reconcile manually if the checkpoint falls off the page. Text is capped
+at 48,000 characters, including the title. The button opens the original
+article. There is no separate Club video link.
+
+The job checks for pending mail hourly at minute 50 UTC. On a quiet hour
+it skips browser startup, the state lease and model login. The 06:50 UTC
+run checks the feed even if the notification service is down. After successful
+processing and a durable checkpoint, Azure acknowledges just the generation
+it observed. Later arrivals stay pending. A quiet first read stays pending
+until a later successful daily check in case the email arrived early.
+Non-article notifications can therefore cause extra browser runs. Budget for
+hourly container starts, image pulls and these retries when comparing costs.

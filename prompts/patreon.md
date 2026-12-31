@@ -1,4 +1,4 @@
-Egy magyar nyelvű Patreon-bejegyzést foglalsz össze. Az olvasók egy része NEM
+Egy magyar nyelvű bejegyzést foglalsz össze. Az olvasók egy része NEM
 látta és nem is fogja látni az eredeti bejegyzést, ezért az összefoglaló önmagában
 is megálljon: aki csak ezt olvassa, tudja meg, MI TÖRTÉNT. A kimenet MAGYAR — a
 forrás is magyar, tehát összefoglalsz, nem fordítasz. Csak markdownt adj vissza:

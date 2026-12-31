@@ -1332,24 +1332,21 @@ def send_telegram_post(
     thread_id: int,
     timeout_seconds: int = 30,
 ) -> None:
-    """POST one Patreon post's summary to Telegram. Raises TelegramSendError on failure.
+    """POST one member post's summary to Telegram. Raises TelegramSendError on failure.
 
     A sibling of `send_telegram_tldr`, not a parameterization of it: that
     function's whole keyboard is built from SITE anchors
     (`{public_base}/d/{digest_id}#{anchor}`), because a window digest is
-    many stories whose home is the news site. A Patreon post's home is the
+    many stories whose home is the news site. A member post's home is the
     post itself, so both buttons here point OFF-site, and `public_base` has
     no role at all.
 
     Two rows, the second conditional:
 
-        [ Megnyitás a Patreonon → ]
+        [ Megnyitás a Patreonon → ]   or [ Megnyitás a klubban → ]
         [ ▶ <video title> ]            only when the post embeds a video
 
-    `embed_url` comes from `items.embed_url`, which the collector reads out
-    of Patreon's own `attributes.embed` rather than regexing body text --
-    so a missing button means the post genuinely has no video, not that a
-    pattern failed to match.
+    The collector supplies `embed_url` through `items.embed_url`.
 
     Unlike `send_telegram_tldr` this takes no `digest_id`: there is nothing
     to link to by id, and the freshness guard that function's caller
@@ -1358,7 +1355,10 @@ def send_telegram_post(
     header = _local_header_label(created_at)
     parts = split_for_telegram(f"{header}\n\n{render_post_text(body_md)}")
 
-    keyboard: list[list[dict[str, str]]] = [[_button("Megnyitás a Patreonon →", post_url)]]
+    post_label = "Megnyitás a Patreonon →"
+    if post_url.startswith("https://klub.kriptovadasz.hu/c/"):
+        post_label = "Megnyitás a klubban →"
+    keyboard: list[list[dict[str, str]]] = [[_button(post_label, post_url)]]
     if embed_url:
         keyboard.append([_button("▶ Videó megtekintése", embed_url)])
 
