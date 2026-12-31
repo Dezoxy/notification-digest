@@ -5,7 +5,7 @@
 ## 1. Goal & constraints
 
 - Personal notification-digest service: scrape own Telegram group notifications and own X/Twitter notifications, summarize new items every 6 hours with Codex (the OpenAI Codex CLI on the owner's ChatGPT subscription), deliver the digest. Delivery was email-only at inception; since the multi-channel cutover (§ PR #25) the live channels in production are the Telegram TL;DR ping and the news site, with email implemented but disabled there (`EMAIL_ENABLED=false` in the Azure job settings).
-- Solo project. Since 2026-10-08 production runs as nine scheduled Azure Container Apps jobs, declared in `infra/azure/` in this repo (see "Azure hosting migration" at the end). Until then it ran on the homelab VM `01-myapps-vm` (Docker Compose), deployed via the Ansible `myapps` role in a separate repo; the phases and sections below describe that VM deployment at their original dates.
+- Solo project. Production moved to Azure on 2026-10-08. It now runs as eight scheduled Container Apps jobs and one manual job, declared in `infra/azure/` in this repo (see "Azure hosting migration" at the end). Until then it ran on the homelab VM `01-myapps-vm` (Docker Compose), deployed via the Ansible `myapps` role in a separate repo; the phases and sections below describe that VM deployment at their original dates.
 - No official API path exists for X notifications at acceptable cost; twikit (unofficial, cookie-based) is accepted with explicit ToS/ban risk and mitigations (§8).
 - Idempotent by design: a crashed run must never lose or duplicate items. Empty window → nothing delivered on any channel, no noise.
 - Partial-failure-tolerant: one collector failing must not suppress the other collector's digest — send what was collected with a failure banner.
@@ -18,7 +18,7 @@
      `docker compose run --rm digest`         `docker compose run --rm digest daily`
      window mode                              daily mode
        (also: `weekly` Sun, and two modes OUTSIDE this cascade --
-        `patreon` hourly and `positions` 4-hourly, each collecting,
+        `patreon` (now manual in Azure) and `positions` 4-hourly, each collecting,
         summarizing and delivering its own items into its own Telegram
         topic, and each excluded from the window sweep so nothing is
         ever covered twice. See §4.15 and §4.16. A third outside mode,
@@ -534,7 +534,7 @@ The site and Telegram channels, both thin stdlib-urllib HTTP calls, kept in one 
 
 ### 4.15 `digest/patreon.py`
 
-Builds the per-post prompt (`prompts/patreon.md`) and invokes `codex exec`, reusing `summarize.py`'s `run_codex`/`validate_output`. Two things diverge from every other kind. ONE POST, ONE DIGEST: every other kind summarizes many items into one document, this summarizes one post into one document, so a run produces as many digests as there were new posts — which is what makes "one Telegram message per post" fall out of the existing delivery loop instead of needing a parallel one. NO TRANSLATION PASS: the source is already Hungarian, so the prompt produces Hungarian directly. Like `summarize_daily` and unlike `translate_digest`, it does NOT soft-fail. Invoked by `main.py`'s `run_patreon` on its own hourly timer, outside the window → daily → weekly cascade. Its items are excluded from the window sweep structurally via `state.py`'s `_SELF_DELIVERED_SOURCES`.
+Builds the per-post prompt (`prompts/patreon.md`) and invokes `codex exec`, reusing `summarize.py`'s `run_codex`/`validate_output`. Two things diverge from every other kind. ONE POST, ONE DIGEST: every other kind summarizes many items into one document, this summarizes one post into one document, so a run produces as many digests as there were new posts — which is what makes "one Telegram message per post" fall out of the existing delivery loop instead of needing a parallel one. NO TRANSLATION PASS: the source is already Hungarian, so the prompt produces Hungarian directly. Like `summarize_daily` and unlike `translate_digest`, it does NOT soft-fail. Invoked by `main.py`'s `run_patreon` manually in Azure, outside the window → daily → weekly cascade. Its items are excluded from the window sweep structurally via `state.py`'s `_SELF_DELIVERED_SOURCES`.
 
 ### 4.16 `digest/positions.py`
 
@@ -570,7 +570,7 @@ Front-page stories via the public Algolia HN Search API (`hn.algolia.com`, `tags
 
 The owner's paid-tier posts for one campaign, via Patreon's own frontend JSON API with the owner's `session_id` cookie — one request per run. RSS (audio-only, creator-enabled), notification email (truncated teaser), public API v2 (creator-oriented) and driving a logged-in browser (contends with other jobs, and measurably returned missing timestamps, empty bodies and out-of-order posts) were all tried against the real account and rejected. AUTHORIZATION IS AN EXPLICIT FIELD, NOT AN INFERENCE: an unauthenticated request still answers 200 with the posts listed but every `current_user_can_view` false and every body empty, so a dead session would otherwise look like a successful, quiet run — the collector checks the field and fails loudly instead. Posts carry an `embed_url` when Patreon states one structurally (a YouTube/Vimeo embed), read from the API, never regexed out of body text. Runs ONLY in patreon mode (`run_patreon`), never in the window sweep; first-run posts are seeded as seen without ever being sent, and dedup counts only items already attached to a digest, so a post committed by a run that died before summarizing is offered again rather than lost.
 
-The staged Club alternative keeps the private delivery route. The Worker records notification generations. The Azure job can poll before starting a browser, with daily reconciliation at 06:50 UTC. The cursors table records the latest delivered article under `(patreon, club)` and the last quiet generation under `(patreon, club-trigger-observed)`. Terraform exposes only preflight settings. Member sign-in and cutover are pending.
+The Club alternative is paused. Its receiver needs a new D1 database and mail subdomain before it can record notifications again. The Azure job can poll before starting a browser, with daily reconciliation at 06:50 UTC. The cursors table records the latest delivered article under `(patreon, club)` and the last quiet generation under `(patreon, club-trigger-observed)`. Terraform exposes only preflight settings. Member sign-in and cutover are pending.
 
 ### 4.22 `digest/relay.py`
 

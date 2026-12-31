@@ -7,7 +7,7 @@ overloaded elsewhere, the row says what it does **not** mean here.
 |---|---|
 | **Run** | One execution of the one-shot container: collect, summarize, deliver, exit. The unit of work and the unit of failure |
 | **Window** | The period a digest covers, closing when its run starts |
-| **Lane** | A run mode with its own schedule and its own delivery target. `patreon`, `positions` and `relay` are lanes that sit outside the main digest cascade |
+| **Lane** | A run mode with its own trigger and delivery target. `patreon`, `positions` and `relay` are lanes that sit outside the main digest cascade |
 | **Cursor** | The last-seen item identifier for one source. Read before fetching, advanced only after items are recorded. The mechanism behind the idempotency guarantee |
 | **Relay** | The lane that forwards public-channel posts verbatim into a hub topic. No summarization, no model call, no state beyond a cursor ([ADR 5](https://github.com/Dezoxy/notification-digest/blob/main/docs/architecture/decisions/0005-relay-forwards-verbatim.md)) |
 | **Positions** | The tracked-project lane. Silent by design when nothing material happened — its prompt has an explicit NO-SIGNAL contract |

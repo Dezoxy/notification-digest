@@ -5,7 +5,8 @@ of if every flag were turned on.
 
 ### Where it runs
 
-Production runs as nine scheduled Azure Container Apps jobs in West Europe,
+Production runs on nine Azure Container Apps jobs in West Europe. Eight are
+scheduled and the retained `patreon` job uses a manual trigger. The jobs are
 declared in `infra/azure/` ([ADR
 0007](../decisions/0007-run-digest-as-azure-jobs.md)). It has done so since
 2026-10-08, when the homelab VM's digest timers were drained and stopped, the
@@ -44,7 +45,7 @@ every mode shares one Telegram user session
 | window (`daytime`, `overnight`, `evening`) | ~6-hourly, split across three jobs (06 and 12 UTC plain; 00 UTC `hide:telegram`; 18 UTC `hide:telegram,site`) | Telegram TL;DR + news site |
 | daily (`daily`) | Once/day, 20:30 Budapest | Telegram daily topic + news site |
 | weekly (`weekly`) | Sunday, 21:45 Budapest | Telegram weekly topic + news site |
-| patreon (`patreon`) | Hourly | Its own Telegram topic only — never the site. With `CONNECTOR_LANES` set, also readable through the MCP connector ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)); enabled in production since 2026-12-02 |
+| patreon (`patreon`) | Manual trigger only | Its own Telegram topic only — never the site. With `CONNECTOR_LANES` set, also readable through the MCP connector ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)); enabled in production since 2026-12-02 |
 | positions (`positions`) | Every 4 hours | Its own Telegram topic only, silent when nothing material happened (NO-SIGNAL contract). With `CONNECTOR_LANES` set, also readable through the MCP connector ([ADR 15](../decisions/0015-serve-the-positions-and-patreon-lanes-through-the-mcp-connector.md)); enabled in production since 2026-12-02 |
 | relay (`relay`) | Hourly | Its own Telegram topic, a verbatim forward, no model call |
 | backup (`backup`) | Daily, 04:15 UTC | Not a digest: copies a recovery bundle to the backup account |

@@ -11,7 +11,7 @@ production = deploymentEnvironment "Production" {
 
     azure = deploymentNode "Azure West Europe" "One region in one subscription. No second region." "Microsoft Azure" {
 
-        jobs = deploymentNode "Container Apps environment" "Nine scheduled jobs start one-shot runs. A Blob lease admits one run at a time, so two never share the Telegram session." "Azure Container Apps Jobs" {
+        jobs = deploymentNode "Container Apps environment" "Eight scheduled jobs and one manual job start one-shot runs. A Blob lease admits one run at a time, so two never share the Telegram session." "Azure Container Apps Jobs" {
             runnerInstance = containerInstance notificationDigest.runner
         }
 

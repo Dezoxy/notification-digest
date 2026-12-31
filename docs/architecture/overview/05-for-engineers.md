@@ -66,9 +66,9 @@ Eighteen ADRs, each naming its trade-off:
 - **ADR 5** relays one lane verbatim, trading C-04's rule for uncaptioned media.
 - **ADR 6** releases by tag, deploys by pin bump, trading speed for an
   auditable history. Since ADR 7 the pin lives in this repository.
-- **ADR 7** runs the nine modes as scheduled Azure jobs, with SQLite restored
-  from and checkpointed to Blob Storage under a lease, trading the VM's local
-  disk and lock for provider coupling.
+- **ADR 7** moved the runner to Azure Container Apps jobs, with SQLite restored
+  from and checkpointed to Blob Storage under a lease. The move traded the
+  VM's local disk and lock for provider coupling.
 - **ADR 8** gives the digest its own state storage and Key Vault rather than
   sharing the homelab's.
 - **ADR 9** fell back to the Claude API without any API key, by exchanging

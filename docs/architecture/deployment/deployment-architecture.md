@@ -18,7 +18,7 @@ describes Azure; where the VM matters it is named as history.
 
 | Component | Runs on | Technology | Notes |
 |---|---|---|---|
-| Digest Runner | Azure Container Apps jobs, West Europe | Python 3.14, one short-lived container per execution, non-root (`uid 1000`) | Nine scheduled jobs, 0.5 vCPU / 1 GiB each, parallelism 1, no platform retries. A job restores the state, does one piece of work and exits. Never long-running |
+| Digest Runner | Azure Container Apps jobs, West Europe | Python 3.14, one short-lived container per execution, non-root (`uid 1000`) | Nine jobs (eight scheduled and one manual), 0.5 vCPU / 1 GiB each, parallelism 1, no platform retries. A job restores the state, does one piece of work and exits. Never long-running |
 | State Database | Runtime storage account (private Azure Blob Storage) | SQLite file, stored as immutable generations (a bundle, or a snapshot of content-addressed chunks) pointed to by one `manifest.json` | System of record. Each run restores the bundle to local disk, works on it and checkpoints a new generation ([ADR 0007](../decisions/0007-run-digest-as-azure-jobs.md)). Shared-key access is disabled; access is by managed identity |
 | Recovery copies | Backup storage account in a separate resource group, same region | Azure Blob Storage | Written daily by the `backup` job under a separate identity ([backup-strategy.md](../reliability/backup-strategy.md)) |
 | Secrets | A dedicated digest Key Vault | Azure Key Vault | Resolved at job start through Key Vault references and the runner's managed identity. No secret value is a Terraform input |
@@ -91,7 +91,7 @@ it on the VM.
 ### Schedule and lease model
 
 Scheduling is declared in `infra/azure/main.tf`: one Container Apps job per run
-mode, each with a cron expression in UTC. The command is
+mode, with cron expressions in UTC for the eight scheduled jobs. The command is
 `python -m digest.cloud_run JOB`, which wraps the run modes the
 [README](../../../README.md) documents.
 
@@ -103,7 +103,7 @@ mode, each with a cron expression in UTC. The command is
 | `daily` | `30 18,19 * * *` | Proceeds only when it is 20:30 in Europe/Budapest, so one of the two fires each day whatever the DST state |
 | `weekly` | `45 19,20 * * 0` | Same mechanism, Sunday 21:45 Budapest |
 | `positions` | `25 1,5,9,13,17,21 * * *` | Every four hours |
-| `patreon` | `50 * * * *` | Hourly |
+| `patreon` | — | Manual trigger only |
 | `relay` | `40 * * * *` | Hourly |
 | `backup` | `15 4 * * *` | Daily recovery copy |
 

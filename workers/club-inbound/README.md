@@ -1,9 +1,11 @@
 # Klub notification trigger
 
-An iCloud Mail rule conditionally forwards Circle notifications to a dedicated
+The receiver is disabled. Resuming requires a new D1 database and mail
+subdomain. The Azure job stays manual-only even when other jobs are scheduled.
+
+When configured, an iCloud Mail rule forwards Circle notifications to a dedicated
 Cloudflare Email Routing address. This Worker records a wake-up marker in its
 own D1 database. The staged Azure client can check the marker without a member login.
-The hourly Patreon job keeps its existing behavior until a separate cutover.
 
 ## Configuration
 

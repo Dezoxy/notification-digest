@@ -22,3 +22,4 @@ jobs:
       - run: terraform fmt -check -recursive infra/azure
       - run: terraform -chdir=infra/azure init -backend=false -input=false -lockfile=readonly
       - run: terraform -chdir=infra/azure validate
+      - run: terraform -chdir=infra/azure test -filter=tests/job_triggers.tftest.hcl

@@ -10,7 +10,7 @@ and a manual deploy from a separate repository; it is Azure now.
 
 | | Production | Local development |
 |---|---|---|
-| Where | Nine scheduled Azure Container Apps jobs in West Europe, one subscription, one region (`infra/azure/`) | Developer's own machine |
+| Where | Nine Azure Container Apps jobs (eight scheduled and one manual) in West Europe, one subscription, one region (`infra/azure/`) | Developer's own machine |
 | How it's started | Each job's cron schedule, through `python -m digest.cloud_run JOB`; a Blob lease admits one run at a time | `docker compose run --rm digest` (`compose.yml`), by hand |
 | Image | Pinned exact tag from GHCR, built by `.github/workflows/release.yml`, pinned in `infra/azure/image.auto.tfvars.json` | Built locally from `Dockerfile` (`docker compose build`) |
 | Config | Real secrets from the digest Key Vault, resolved by the runner's managed identity; non-secret settings as job environment variables from reviewed Terraform input | A local `.env` file (see `.env.example`), never committed |

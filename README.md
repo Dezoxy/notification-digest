@@ -36,15 +36,15 @@ Telegram/X/keyword       ├─> own run ─> Codex ─> its own Telegram topic
   position matches ──────┘             (never the site — see below)
 ```
 
-Each run mode has its own scheduled Azure Container Apps job (the cron
-schedules are declared in `infra/azure/main.tf`):
+Each run mode has its own Azure Container Apps job. Terraform declares the
+schedules in `infra/azure/main.tf`. A null cron keeps a job manual-only.
 
 | Mode | Command | Cadence | Input | Telegram topic |
 |---|---|---|---|---|
 | window | `python -m digest` | every 6h (00/06/12/18 UTC) | raw items | TL;DR |
 | daily | `python -m digest daily` | 20:30 Budapest | that day's window digests | daily |
 | weekly | `python -m digest weekly` | Sun 21:45 Budapest | the week's daily briefs | weekly |
-| patreon | `python -m digest patreon` | hourly (:50) | one paid post each | patreon |
+| patreon | `python -m digest patreon` | manual only (paused) | one paid post each | patreon |
 | positions | `python -m digest positions` | every 4h (:25) | raw items matching the tracked channels, accounts or keywords | positions |
 | relay | `python -m digest relay` | hourly | new posts in `RELAY_TG_CHANNELS`, forwarded verbatim (no summarization) | relay |
 | backfill/ops | `scripts/*.py` | manual | — | — |
@@ -333,10 +333,11 @@ directory's `README.md`, which is the authoritative document for the site.
 
 ## Deployment
 
-Production has run on Azure since 2026-10-08, as nine scheduled Container Apps
-Jobs in West Europe. Before that it ran on the homelab `01-myapps-vm` (systemd
-timers, deployed by the separate `~/Developer/toom-platform-homelab`
-repository); that VM no longer runs the digest. A git tag (pushed by hand, or
+Production has run on Azure since 2026-10-08, with eight scheduled Container
+Apps Jobs and one manual job in West Europe. Before that it ran on the homelab
+`01-myapps-vm` (systemd timers, deployed by the separate
+`~/Developer/toom-platform-homelab` repository); that VM no longer runs the
+digest. A git tag (pushed by hand, or
 created by `auto-release.yml` after a merge touching shipped files) builds and
 publishes the paired Club image first and then the standard image to GHCR
 through `.github/workflows/release.yml`.
@@ -540,10 +541,11 @@ prefetch abort.
 ## Status
 
 In production on Azure Container Apps jobs since 2026-10-08; the owner's homelab
-VM ran it before that. Nine jobs, each on its own schedule: three window jobs
+VM ran it before that. Eight jobs run on schedules, including three window jobs
 (`daytime`, `overnight` and `evening`, the latter two `hide:`-suppressed),
-`daily`, `weekly`, `patreon`, `positions`, `relay` and a `backup` job. The live
-delivery channels are the Telegram TL;DR ping and the news site, with email
+`daily`, `weekly`, `positions`, `relay` and a `backup` job. The ninth job,
+`patreon`, is manual-only. The live delivery channels are the Telegram TL;DR
+ping and the news site, with email
 implemented but disabled there. Hungarian translation, the daily verification
 pass and story-arc context primers are all enabled on that deployment, though
 each defaults off here.
@@ -554,8 +556,8 @@ workflow generated — don't hand-edit them. New ones are produced on demand wit
 
 ## Club email trigger
 
-The KriptoVadász integration is staged. It needs no always-on computer.
-The existing hourly Azure job continues to collect Patreon posts. The
+Automatic collection is paused for both Patreon and Club. The shared
+`digest-patreon` job stays manual-only even with `schedules_enabled=true`. The
 optional [Cloudflare receiver](workers/club-inbound/README.md) records
 a counter for verified notifications. The email may contain just a preview.
 The Worker ignores the email body and never follows links.
@@ -595,7 +597,8 @@ run. Reconcile manually if the checkpoint falls off the page. Text is capped
 at 48,000 characters, including the title. The button opens the original
 article. There is no separate Club video link.
 
-The job checks for pending mail hourly at minute 50 UTC. On a quiet hour
+If an hourly schedule at minute 50 UTC is restored, the job can check
+for pending mail on each run. On a quiet hour
 it skips browser startup, the state lease and model login. The 06:50 UTC
 run checks the feed even if the notification service is down. After successful
 processing and a durable checkpoint, Azure acknowledges just the generation

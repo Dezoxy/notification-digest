@@ -7,11 +7,12 @@ as `twikit` — cookie session, unofficial API, ToS risk accepted by the owner),
 plus RSS/Polymarket/Hacker News collectors, tracks state in SQLite,
 summarizes new items with the Codex CLI headless (`codex exec`, on the owner's
 ChatGPT subscription, with a disabled allowance-only API fallback), and
-delivers a structured digest with deep links. Two lanes run outside that cascade on their
-own schedules and into their own Telegram topics: `patreon` (one paid post per
-message) and `positions` (the tracked-project tracker, silent when nothing
-material happened). Both can additionally be published to the news-site
-Worker's MCP connector when `CONNECTOR_LANES` is set (off by default; ADR 15).
+delivers a structured digest with deep links. Two lanes run outside that
+cascade and deliver to their own Telegram topics: `patreon` (manual only, one
+paid post per message) and `positions` (the tracked-project tracker, silent
+when nothing material happened). Both can additionally be published to the
+news-site Worker's MCP connector when `CONNECTOR_LANES` is set (off by
+default, ADR 15).
 A third mode, `relay`, forwards public-channel posts
 verbatim into a hub topic — no summarization, no state beyond a cursor.
 See PLAN.md for the full plan and current phase status.
