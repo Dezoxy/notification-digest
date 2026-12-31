@@ -62,7 +62,7 @@ def _market(
     outcomes: tuple[str, str] = ("Yes", "No"),
     prices: tuple[str, str] = ("0.60", "0.40"),
     volume_24hr: float = 100000.0,
-    end_date: str | None = "2026-12-31T00:00:00Z",
+    end_date: str | None = "2999-01-01T00:00:00Z",
     sports_market_type: str | None = None,
 ) -> dict:
     """One raw Gamma market object, matching the live API's field shapes.
@@ -104,7 +104,7 @@ def test_binary_market_swing_emits_item_with_expected_text_and_url(
         slug="will-x-happen",
         prices=("0.60", "0.40"),
         volume_24hr=2203333.017,
-        end_date="2026-12-31T00:00:00Z",
+        end_date="2999-01-01T00:00:00Z",
     )
     _patch_urlopen(monkeypatch, json.dumps([market]).encode())
 
@@ -121,7 +121,7 @@ def test_binary_market_swing_emits_item_with_expected_text_and_url(
     assert item.source_id.startswith("m1:")
     assert "moved 40% -> 60%" in item.text
     assert "24h volume $2,203,333" in item.text
-    assert "resolves 2026-12-31" in item.text
+    assert "resolves 2999-01-01" in item.text
     assert result.prob_updates == {"m1": (0.60, "Will X happen?")}
 
 
