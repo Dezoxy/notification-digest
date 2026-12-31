@@ -869,7 +869,8 @@ approval of the quality loss. Record actual outbound transfer, Blob operations,
 retained bytes and execution minutes before accepting the monthly estimate.
 
 After state handoff succeeds, set `schedules_enabled=true` through a reviewed
-plan/apply. **Manual-to-Scheduled changes replace job resources in AzureRM**;
+plan/apply. A null cron keeps `digest-patreon` manual-only even when schedules
+are enabled. **Manual-to-Scheduled changes replace job resources in AzureRM**;
 the protected storage account/container remain. Do not change trigger types
 while executions are running. All cron is UTC. Daily/weekly have two UTC
 candidates and validate Budapest local time before storage/model work, with a
@@ -883,7 +884,7 @@ ten-minute startup grace. Wrong-DST candidates are inexpensive no-ops.
 | daily | `30 18,19 * * *` | 20:30 Europe/Budapest |
 | weekly | `45 19,20 * * 0` | Sunday 21:45 Europe/Budapest |
 | positions | `25 1,5,9,13,17,21 * * *` | Existing tracked-project lane |
-| patreon | `50 * * * *` | Existing per-post lane |
+| patreon | Manual only | Automatic Patreon and Club collection paused |
 | relay | `40 * * * *` | Verbatim forwarding, deterministic MTProto IDs |
 | backup | `15 4 * * *` | Snapshot/retention |
 
@@ -1331,10 +1332,10 @@ Terraform. Only the Patreon job receives the marker environment variables.
 All jobs share a runner identity with access to the vault.
 
 Use the reviewed manual plan/apply workflow. Check that the job keeps
-its existing schedule, CPU, memory and Patreon configuration. The paired
+its manual trigger, CPU, memory and Patreon configuration. The paired
 image and two marker settings should be the only changes to the job.
 Terraform rejects shared `CLUB_*` variables. Do not configure `CLUB_AFTER_URL`
-during staging. Normal runs continue to process Patreon without polling.
+during staging. A manual run can still process Patreon without polling.
 
 For a separately approved [one-time execution override](https://learn.microsoft.com/en-us/azure/container-apps/jobs#override-job-configuration),
 use a private YAML file with the exact deployed Club image and marker origin.
@@ -1363,5 +1364,6 @@ az containerapp job start --subscription "$AZURE_SUBSCRIPTION_ID" \
 Verify the execution log reports the marker status. For a separate synthetic
 browser run, use `args: ["--smoke"]` and omit the env block. Neither check
 exercises member access. If staging needs to be rolled back, remove
-`AZURE_CLUB_TRIGGER_URL` or the explicit `club_trigger` object and review the reverse manual plan. Roll back to the standard
-image before pinning any release that lacks the paired tag.
+`AZURE_CLUB_TRIGGER_URL` or the explicit `club_trigger` object and review the
+reverse manual plan. Roll back to the standard image before pinning any
+release that lacks the paired tag.

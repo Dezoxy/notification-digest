@@ -23,11 +23,12 @@ NEW = "ghcr.io/dezoxy/notification-digest:0.29.0"
 SUBSCRIPTION = "00000000-0000-0000-0000-000000000000"
 
 
-def main_tf_crons() -> dict[str, str]:
+def main_tf_crons() -> dict[str, str | None]:
     """The job -> cron map declared in infra/azure/main.tf."""
     block = re.search(r"jobs = \{(.*?)\n  \}", (ROOT / "infra/azure/main.tf").read_text(), re.S)
     assert block
-    return dict(re.findall(r'^\s*(\w+)\s*=\s*"([^"]+)"$', block.group(1), re.M))
+    entries = re.findall(r'^\s*(\w+)\s*=\s*("[^"]+"|null)$', block.group(1), re.M)
+    return {name: json.loads(value) for name, value in entries}
 
 
 CRONS = main_tf_crons()
@@ -95,6 +96,7 @@ def refuses(p: dict, match: str, pin: str = NEW) -> None:
 
 def test_main_tf_declares_nine_jobs():
     assert len(CRONS) == 9
+    assert {name for name, cron in CRONS.items() if cron is None} == {"patreon"}
 
 
 def test_no_changes_is_noop():
@@ -360,7 +362,6 @@ def fire_times(expression: str, day: int = 4) -> list[tuple[int, int]]:
         ("evening", [(18, 0)]),
         ("daily", [(18, 30), (19, 30)]),
         ("positions", [(h, 25) for h in (1, 5, 9, 13, 17, 21)]),
-        ("patreon", [(h, 50) for h in range(24)]),
         ("relay", [(h, 40) for h in range(24)]),
         ("backup", [(4, 15)]),
     ],
@@ -541,13 +542,13 @@ def test_jobs_from_plan_reads_name_group_and_cron():
         },
         {
             "type": "azurerm_container_app_job",
-            "change": {"actions": ["update"], "after": job_values("relay", NEW)},
+            "change": {"actions": ["update"], "after": job_values("patreon", NEW)},
         },
         {"type": "azurerm_storage_account", "change": {"actions": ["no-op"], "after": {}}},
     )
     assert guard.jobs_from_plan(p) == [
         guard.Job("digest-daytime", "notification-digest-westeurope", "0 6,12 * * *"),
-        guard.Job("digest-relay", "notification-digest-westeurope", None),
+        guard.Job("digest-patreon", "notification-digest-westeurope", None),
     ]
     with pytest.raises(guard.GuardError):
         guard.jobs_from_plan(plan())

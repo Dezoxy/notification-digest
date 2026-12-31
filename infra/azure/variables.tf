@@ -85,7 +85,7 @@ variable "jobs_enabled" {
 }
 
 variable "schedules_enabled" {
-  description = "False creates Manual jobs. True replaces them with Scheduled jobs after the state handoff."
+  description = "False creates Manual jobs. True enables Scheduled jobs after the state handoff, except Patreon stays Manual."
   type        = bool
   default     = false
   validation {

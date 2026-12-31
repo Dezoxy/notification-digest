@@ -37,9 +37,10 @@ in the runbook).
 
 Production has run in one Azure region, West Europe, since 2026-10-08; the
 homelab VM `01-myapps-vm` ran it before that and no longer runs the digest. The
-region holds a Container Apps environment with nine scheduled jobs, a runtime
-storage account that holds the SQLite state, and a separate backup storage
-account in its own resource group. Cloudflare serves the public archive from its
+region holds a Container Apps environment with nine jobs (eight scheduled and
+one manual), a runtime storage account that holds the SQLite state, and a
+separate backup storage account in its own resource group. Cloudflare serves
+the public archive from its
 edge. Each execution is one short-lived container running
 `python -m digest.cloud_run JOB`, with parallelism 1 and no platform retries.
 The jobs, all in UTC:
@@ -52,7 +53,7 @@ The jobs, all in UTC:
 | `daily` | `30 18,19 * * *` |
 | `weekly` | `45 19,20 * * 0` |
 | `positions` | `25 1,5,9,13,17,21 * * *` |
-| `patreon` | `50 * * * *` |
+| `patreon` | Manual trigger only |
 | `relay` | `40 * * * *` |
 | `backup` | `15 4 * * *` |
 

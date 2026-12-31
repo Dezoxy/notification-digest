@@ -7,7 +7,7 @@ locals {
     daily     = "30 18,19 * * *"
     weekly    = "45 19,20 * * 0"
     positions = "25 1,5,9,13,17,21 * * *"
-    patreon   = "50 * * * *"
+    patreon   = null
     relay     = "40 * * * *"
     backup    = "15 4 * * *"
   }
@@ -194,14 +194,14 @@ resource "azurerm_container_app_job" "digest" {
     )
   }
   dynamic "manual_trigger_config" {
-    for_each = var.schedules_enabled ? [] : [1]
+    for_each = !var.schedules_enabled || each.value == null ? [1] : []
     content {
       parallelism              = 1
       replica_completion_count = 1
     }
   }
   dynamic "schedule_trigger_config" {
-    for_each = var.schedules_enabled ? [1] : []
+    for_each = var.schedules_enabled && each.value != null ? [1] : []
     content {
       cron_expression          = each.value
       parallelism              = 1
